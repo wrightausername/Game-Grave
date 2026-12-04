@@ -1661,3 +1661,15 @@ on the tabs is like very small... folks wont like that").
   video widget. If a trailer's time moves past 3 seconds with no picture, it's treated as one that can't play here (the
   message and Steam's page), never a silent black box. The installed program's self-check now presses a real trailer on
   the Deals game page and needs moving time, frames and a picture that isn't black.
+
+Deals starts on its own (owner, 2026-12-04: "deals should automatically start finding things on startup and not only after i
+click it"). Deals only (`deals_page.install`, `startup`, `prefetch`, `refresh_front`); no other tab changed.
+- About 8 seconds after Game Grave opens, Deals loads today's storefront and, with the tab not open yet, fetches its card
+  pictures, store icons and Steam descriptions through the same loader and caches, so the tab is filled the moment it opens.
+  The same start also checks the wishlist's prices and the free games once (the six-hour gate still applies to the 30-minute
+  watch after that). Never while a game, scan or clean-up runs: it looks again every 30 seconds for about 20 minutes, then
+  leaves it to the watch. The storefront is loaded again once it is an hour old (it said so before but only did it on open).
+- Notices keep their rules: a drop or a giveaway is announced once. Wording now says "Checked when Game Grave starts and
+  every 6 hours". `GAME_GRAVE_DEALS_STARTUP=0` turns the startup pass off (set in CI); `tools/deals_smoke.py` calls it
+  directly (not while a game runs, once per start, storefront, picture and description ready before the tab opens, hourly
+  refresh).

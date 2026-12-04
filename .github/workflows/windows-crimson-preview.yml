@@ -404,6 +404,7 @@ jobs:
       GAME_GRAVE_TRAY: '0'
       GAME_GRAVE_FIRST_SCAN_CARD: '0'
       GAME_GRAVE_SPACE_CARD: '0'
+      GAME_GRAVE_DEALS_STARTUP: '0'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -971,6 +972,7 @@ jobs:
       GAME_GRAVE_TRAY: '0'
       GAME_GRAVE_FIRST_SCAN_CARD: '0'
       GAME_GRAVE_SPACE_CARD: '0'
+      GAME_GRAVE_DEALS_STARTUP: '0'
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: '1'
     steps:

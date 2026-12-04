@@ -143,6 +143,29 @@ def main():
             first = [e for s, e, _r, _p in nav_groups.entries() if not s and not _p]
             assert first == ["Home", "Games", "Mods", "Deals"], first
             assert "Deals" in window.nav_buttons
+
+            # Startup (owner, 2026-12-04): Deals finds things on its own when Game Grave opens, before the tab is
+            # opened: the storefront, its pictures and descriptions. Never while a game runs, once per start, and the
+            # storefront again once it is an hour old. (CI sets GAME_GRAVE_DEALS_STARTUP=0, so it is called here.)
+            st = deals_page.state(window)
+            assert deals_page.widgets(window) is None and not st.front
+            window.settings = dict(window.settings, **{dc.FREE_ALERTS_KEY: False})   # the free alert is checked below
+            with patch("gg_desktop.autopsy_ui.game_running", return_value=True):
+                assert deals_page.startup(window) is False, "never while a game runs"
+            assert not st.front and not st.loading_front
+            assert deals_page.startup(window) is True
+            assert deals_page.startup(window) is False, "once per start"
+            wait_for(lambda: not st.loading_front and st.front.get("best"))
+            first_deal = st.front["best"][0]
+            art = dc.art_url(first_deal.steam_app_id, first_deal.thumb)
+            wait_for(lambda: art in st.images and not st.images[art].isNull())
+            wait_for(lambda: bool(getattr(st, "about", {}).get(first_deal.steam_app_id)), 20)
+            assert deals_page.refresh_front(window) is False, "a fresh storefront isn't loaded again"
+            assert deals_page.refresh_front(window, now=time.time() + 3601) is True
+            wait_for(lambda: not st.loading_front)
+            window.settings = dict(window.settings, **{dc.FREE_ALERTS_KEY: True})
+            assert not notices
+
             window.navigate("Deals")
             settle(200)
             assert window.current_route == "Deals"

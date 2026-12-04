@@ -7,6 +7,7 @@ Game Grave never buys anything: "Open store" opens the store's own page in the b
 from __future__ import annotations
 
 from types import SimpleNamespace
+import os
 import time
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
@@ -23,6 +24,10 @@ from gg_desktop.header_banner import HeaderBannerArtwork
 SUBTITLE = "Cheapest prices for any game, plus a wishlist that watches them."
 FIRST_WATCH_MS = 2 * 60 * 1000
 WATCH_TICK_MS = 30 * 60 * 1000
+STARTUP_MS = 8 * 1000          # Deals starts finding things this long after Game Grave opens (owner, 2026-12-04)
+STARTUP_RETRY_MS = 30 * 1000   # while a game, scan or clean-up runs, it looks again this often
+STARTUP_TRIES = 40             # about 20 minutes of looking; after that the 30-minute watch takes over
+FRONT_HOURS = 1                # the storefront is loaded again this often while Game Grave runs
 
 STYLE = """
 QFrame#dealsCard { background:#09121a; border:1px solid #1b2836; border-radius:12px; }
@@ -384,7 +389,7 @@ def build_front(window, holder):
     holder.addWidget(_text("Prices in US dollars, as CheapShark reports them. Descriptions are Steam's own. Pick a card "
                            "for every store's price. Game Grave never buys anything.", "dealsNote"))
     holder.addStretch(1)
-    load_about(window, [d for key, *_r in dc.FRONT for d in (st.front.get(key) or [])])
+    load_about(window, front_deals(window))
 
 
 def app_of(window, deal_or_game):
@@ -464,7 +469,28 @@ def load_front(window, force=False):
         w2 = widgets(window)
         if w2 is not None:
             build_front(window, w2.front_lay)
+        elif kind != "error":
+            prefetch(window)
     _run(window, work, done)
+
+
+def front_deals(window):
+    st = state(window)
+    return [d for key, *_r in dc.FRONT for d in (st.front.get(key) or [])]
+
+
+def prefetch(window):
+    """With Deals not open yet, get the storefront's pictures, store icons and Steam descriptions ready in the background,
+    so the cards are filled the moment the tab opens. Each is fetched once (the same loader and caches as the cards)."""
+    st = state(window)
+    deals = front_deals(window)
+    for deal in deals:
+        picture(window, dc.art_url(deal.steam_app_id, deal.thumb), QSize(CARD_W - 2, ART_H), None, fallback=deal.thumb)
+    for store_id in dict.fromkeys(d.store_id for d in deals):
+        icon_url = st.icons.get(store_id, "")
+        if icon_url:
+            picture(window, icon_url, QSize(16, 16))
+    load_about(window, deals)
 
 
 def _page(w, index):
@@ -559,7 +585,7 @@ def build(window):
     from PySide6.QtWidgets import QCheckBox
     w.free_alerts = QCheckBox("Tell me when a game is free to keep")
     w.free_alerts.setAccessibleName("Free game alerts")
-    w.free_alerts.setToolTip("Checked every 6 hours while Game Grave runs, never while you play. One quiet notice per "
+    w.free_alerts.setToolTip("Checked when Game Grave starts and every 6 hours while it runs, never while you play. One quiet notice per "
                              "new giveaway. Game Grave never claims anything for you.")
     w.free_alerts.setChecked(dc.free_alerts_on(self.settings))
     w.free_alerts.toggled.connect(lambda on: toggle_free_alerts(self, on))
@@ -903,8 +929,8 @@ def add_to_wishlist(window):
         window.error("Wishlist is full", str(exc))
         return
     if _save(window, dc.with_wishlist(window.settings, items)):
-        w.status.setText(f"{st.game.title} is on your wishlist. Game Grave checks its price every few hours while it runs "
-                         "and tells you quietly when it drops.")
+        w.status.setText(f"{st.game.title} is on your wishlist. Game Grave checks its price when it starts and every "
+                         "few hours while it runs, and tells you quietly when it drops.")
         fill_wishlist(window)
         show_game(window)
 
@@ -942,8 +968,8 @@ def fill_wishlist(window):
         w.wish.addItem(empty)
     when = window.settings.get(dc.CHECKED_KEY)
     w.checked.setText(("Last checked " + time.strftime("%b %d, %I:%M %p", time.localtime(float(when))) +
-                       f". Checked every {dc.WATCH_HOURS} hours while Game Grave runs, never while you play.")
-                      if when else f"Checked every {dc.WATCH_HOURS} hours while Game Grave runs, never while you play.")
+                       f". Checked when Game Grave starts and every {dc.WATCH_HOURS} hours, never while you play.")
+                      if when else f"Checked when Game Grave starts and every {dc.WATCH_HOURS} hours, never while you play.")
     w.check.setEnabled(bool(items) and not state(window).checking)
     sync_wish_buttons(window)
     refresh_pictures(window)
@@ -1006,26 +1032,64 @@ def notify_drops(window, news, manual=False):
 
 
 def install(window):
-    """The quiet wishlist watch: first look 2 minutes after start, then every 30 minutes, and it only asks for prices when
-    the last check is 6+ hours old, the wishlist isn't empty, and no game, scan or clean-up is running."""
+    """The quiet watch. A few seconds after start Deals loads the storefront and checks the wishlist and free games once
+    (`startup`). Then every 30 minutes it asks for wishlist prices and free games only when the last check is 6+ hours old,
+    and reloads the storefront once it is an hour old; never while a game, scan or clean-up is running."""
     if getattr(window, "reference_preview", False):
         return
     st = state(window)
     st.timer = QTimer(window)
     st.timer.setInterval(WATCH_TICK_MS)
-    st.timer.timeout.connect(lambda: watch_tick(window))
+    st.timer.timeout.connect(lambda: (watch_tick(window), refresh_front(window)))
     st.timer.start()
     QTimer.singleShot(FIRST_WATCH_MS, lambda: watch_tick(window))
+    if os.environ.get("GAME_GRAVE_DEALS_STARTUP", "1") != "0":
+        QTimer.singleShot(STARTUP_MS, lambda: startup(window))
+
+
+def busy(window):
+    try:
+        from gg_desktop.autopsy_ui import game_running
+        return bool(window.scanning or window.cleaning or game_running(window))
+    except Exception:
+        return True
+
+
+def startup(window, tries=0):
+    """Deals starts finding things on its own when Game Grave opens (owner, 2026-12-04: "deals should automatically start
+    finding things on startup and not only after i click it"): today's storefront with its pictures and descriptions, the
+    wishlist's prices and the free games check, once per start. Never while a game, scan or clean-up runs: it looks again
+    every 30 seconds for about 20 minutes, then leaves it to the 30-minute watch."""
+    st = state(window)
+    if getattr(st, "started", False):
+        return False
+    if busy(window):
+        if tries < STARTUP_TRIES:
+            QTimer.singleShot(STARTUP_RETRY_MS, lambda: startup(window, tries + 1))
+        return False
+    st.started = True
+    load_front(window)
+    if dc.free_alerts_on(window.settings):
+        check_free(window)
+    if dc.wishlist(window.settings):
+        check_wishlist(window)
+    return True
+
+
+def refresh_front(window, now=None):
+    """The storefront again once it is an hour old, while Game Grave runs (never while a game, scan or clean-up runs)."""
+    st = state(window)
+    if not getattr(st, "started", False) or busy(window):
+        return False
+    if (now if now is not None else time.time()) - st.front_at < FRONT_HOURS * 3600:
+        return False
+    load_front(window, force=True)
+    return True
 
 
 def watch_tick(window, now=None):
     """Wishlist prices and free game alerts, each at most every 6 hours, never while a game, scan or clean-up runs."""
-    try:
-        from gg_desktop.autopsy_ui import game_running
-        busy = window.scanning or window.cleaning or game_running(window)
-    except Exception:
-        busy = True
-    if busy:
+    if busy(window):
         return False
     ran = False
     if dc.free_alerts_on(window.settings) and dc.free_due(window.settings, now):
