@@ -333,10 +333,18 @@ def main():
             settle(100)
             card = next(c for c in shown_cards() if c.deal.title == "Deal Game 1")
             assert not card.skip_button.isVisible() and not card.follow_button.isVisible()
+            window.page.ensureWidgetVisible(card, 0, 0)
+            settle(60)
             QTest.mouseMove(card, card.rect().center())
             settle(60)
             if not card.skip_button.isVisible():             # offscreen platforms may not deliver Enter: use focus
                 card.setFocus()
+                settle(60)
+            if not card.skip_button.isVisible():             # ...and may have no active window for focus either
+                from PySide6.QtCore import QPointF
+                from PySide6.QtGui import QEnterEvent
+                centre = QPointF(card.rect().center())
+                QApplication.sendEvent(card, QEnterEvent(centre, centre, QPointF(card.mapToGlobal(card.rect().center()))))
                 settle(60)
             assert card.skip_button.isVisible() and card.follow_button.isVisible(), "hover shows Follow and Not interested"
             assert window.grab().save(str(args.output / "deals-card-hover.png"))

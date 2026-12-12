@@ -427,6 +427,10 @@ class ShowcaseGrid(QWidget):
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(spacing)
         self.grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        # The cards' widths must never hold the row open: the grid takes the width it's given and re-arranges to it.
+        from PySide6.QtWidgets import QLayout
+        self.grid.setSizeConstraint(QLayout.SetNoConstraint)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.arrange(BIG_W * 2 + spacing)
 
     def shown(self):
@@ -445,6 +449,10 @@ class ShowcaseGrid(QWidget):
                 self.grid.addWidget(c, n // cols, n % cols)
         for c in self.shown():
             c.set_width(card_w)
+        self.updateGeometry()
+
+    def sizeHint(self):
+        return QSize(BIG_W * 2, self.grid.sizeHint().height())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -452,7 +460,7 @@ class ShowcaseGrid(QWidget):
             self.arrange(event.size().width())
 
     def minimumSizeHint(self):
-        return QSize(200, super().minimumSizeHint().height())
+        return QSize(0, self.grid.sizeHint().height())
 
 
 class DealMeter(QWidget):
@@ -534,13 +542,13 @@ def build_front(window, holder):
             holder.addSpacing(6)
         head = QHBoxLayout()
         head.setSpacing(10)
-        head.addWidget(_text(title, "dealsShowTitle" if show else "dealsRowTitle", wrap=False))
+        head.addWidget(_text(title, "dealsShowTitle" if show else "dealsRowTitle", wrap=bool(show)), 0 if show else 1)
         if show:
             head.addWidget(_text(show[2], show[1], wrap=False), 0, Qt.AlignVCenter)
         head.addStretch(1)
-        if show:
-            head.addWidget(_text(f"{len(deals)} {'game' if len(deals) == 1 else 'games'}", "dealsCount", wrap=False))
         target.addLayout(head)
+        if show:
+            note = f"{len(deals)} {'game' if len(deals) == 1 else 'games'} · {note}"
         target.addWidget(_text(note, "dealsNote"))
         flow = None if show else ActionFlow(spacing=10)
         cards = []
