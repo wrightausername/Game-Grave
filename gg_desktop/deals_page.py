@@ -720,7 +720,7 @@ def show_front(window):
         if hasattr(w, "hero"):
             w.hero.stop()
         _page(w, 0)
-        w.side.setVisible(True)
+        sync_side(window)
         w.results.clearSelection()
 
 
@@ -745,6 +745,10 @@ def build(window):
     bar.addWidget(w.search, 1)
     w.go = _button("Find prices", lambda: search(self), primary=True)
     bar.addWidget(w.go)
+    w.side_toggle = _button("Wishlist", lambda: toggle_side(self),
+                            tip="Open or close your wishlist, search results and alert switches.")
+    w.side_toggle.setCheckable(True)
+    bar.addWidget(w.side_toggle)
     page.content.addLayout(bar)
     w.status = _text("Official stores come from CheapShark (prices in US dollars). Key reseller prices need your free "
                      "GG.deals key. Game Grave never buys anything; it opens the store's page.", "dealsNote")
@@ -764,6 +768,10 @@ def build(window):
     main.setSpacing(12)
     left = QVBoxLayout()
     left.setSpacing(6)
+    side_head = QHBoxLayout()
+    side_head.addWidget(_text("Wishlist and alerts", "dealsRowTitle", wrap=False), 1)
+    side_head.addWidget(_button("Hide", lambda: toggle_side(self, False), tip="Close this panel. The Wishlist button opens it again."))
+    left.addLayout(side_head)
     w.results_label = _section("Results")
     left.addWidget(w.results_label)
     w.results = QListWidget()
@@ -841,7 +849,7 @@ def build(window):
     show_game(self)
     build_front(self, w.front_lay)
     _page(w, 1 if st.game is not None and getattr(st, "showing_game", False) else 0)
-    w.side.setVisible(w.stack.currentIndex() == 0)
+    sync_side(self)
     load_front(self)
     if not st.hits and not st.game:
         w.search.setFocus()
@@ -890,6 +898,8 @@ def fill_results(window):
     st = state(window)
     for widget in (w.results_label, w.results):      # only after a search, so the storefront has no empty box beside it
         widget.setVisible(bool(st.hits))
+    if st.hits and not side_open(window) and hasattr(w, "side_toggle"):
+        toggle_side(window, True)                    # search results live in the panel, so it opens to show them
     w.results.blockSignals(True)
     w.results.clear()
     for hit in st.hits:
@@ -953,7 +963,7 @@ def show_game(window):
         w.resellers.setVisible(False)
         return
     _page(w, 1)
-    w.side.setVisible(False)                 # the game's page gets the whole width; Back to deals brings the lists back
+    sync_side(window)                        # the game's page gets the whole width; Back to deals brings the lists back
     if not w.search.hasFocus():
         w.stack.currentWidget().setFocus()   # so Esc goes back (another Esc shortcut in the window would make one ambiguous)
     st.showing_game = True
@@ -1174,6 +1184,8 @@ def fill_wishlist(window):
     w = widgets(window)
     if w is None:
         return
+    if hasattr(w, "side_toggle"):
+        sync_side(window)                            # the Wishlist button shows the count
     items = dc.wishlist(window.settings)
     w.wish.clear()
     for i in items:
@@ -1510,3 +1522,38 @@ def show_hidden(window):
     window._deals_hidden_dialog = dialog
     dialog.open()
     return dialog
+
+
+# ------------------------------------------------------------------ the wishlist panel opens and closes (owner, 2026-12-12:
+# "the wishlist should be something expandable not just always present on the left side")
+SIDE_KEY = "deals_side_open"            # remembered; closed by default
+
+
+def side_open(window):
+    return bool(window.settings.get(SIDE_KEY, False)) if isinstance(window.settings, dict) else False
+
+
+def sync_side(window):
+    """The panel shows only on the storefront and only when opened; the button says what it does and how many games."""
+    w = widgets(window)
+    if w is None:
+        return
+    on_front = w.stack.currentIndex() == 0
+    opened = side_open(window)
+    w.side.setVisible(on_front and opened)
+    count = len(dc.wishlist(window.settings))
+    w.side_toggle.setVisible(on_front)
+    w.side_toggle.blockSignals(True)
+    w.side_toggle.setChecked(opened)
+    w.side_toggle.blockSignals(False)
+    w.side_toggle.setText(("Hide wishlist" if opened else "Wishlist") + (f" ({count})" if count else ""))
+    w.side_toggle.setAccessibleName("Close the wishlist panel" if opened else "Open the wishlist panel")
+
+
+def toggle_side(window, opened=None):
+    opened = (not side_open(window)) if opened is None else bool(opened)
+    _save(window, dict(window.settings, **{SIDE_KEY: opened}))
+    sync_side(window)
+    w = widgets(window)
+    if w is not None and opened and w.side.isVisible():
+        (w.results if w.results.isVisible() and w.results.count() else w.wish).setFocus()

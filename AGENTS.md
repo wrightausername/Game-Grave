@@ -1694,3 +1694,7 @@ to be larger and more eye catching"). Deals only (`deals_core`, `deals_page`, `a
   switch, hide from every row, Undo, Hidden games, never announced as free, showcase fills its row at 960/1280/1600).
 - Big games, big discounts is a showcase too (owner, 2026-12-12: "do the same thing with big games big discounts"): blue top line,
   "AAA SALE" pill, big cards that fill the row, top 6 with "Show N more". No storefront row uses the small cards now.
+- The wishlist panel opens and closes (owner, 2026-12-12: "the wishlist should be something expandable not just always present
+  on the left side"): the side column (search results, wishlist, alert switches) is closed by default; "Wishlist (N)" beside Find
+  prices opens it ("Hide wishlist (N)" closes it), and the panel has its own Hide. Remembered in `deals_side_open`. A search with
+  results opens it, since the results are listed there. The game page still takes the whole width.

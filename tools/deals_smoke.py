@@ -230,6 +230,21 @@ def main():
             settle(100)
             w.back.click()
             settle()
+            # The wishlist panel opens and closes (owner, 2026-12-12): closed by default, the Wishlist button and Hide
+            # toggle it, the choice is remembered, and the storefront takes the freed width.
+            assert w.stack.currentIndex() == 0 and not w.side.isVisible() and w.side_toggle.isVisible()
+            assert w.side_toggle.text().startswith("Wishlist")
+            assert window.grab().save(str(args.output / "deals-panel-closed.png"))
+            w.side_toggle.click()
+            settle(100)
+            assert w.side.isVisible() and w.side_toggle.text().startswith("Hide wishlist")
+            assert window.settings.get(deals_page.SIDE_KEY) is True
+            assert window.grab().save(str(args.output / "deals-panel-open.png"))
+            next(b for b in w.side.findChildren(QPushButton) if b.text() == "Hide").click()
+            settle(100)
+            assert not w.side.isVisible() and window.settings.get(deals_page.SIDE_KEY) is False
+            w.side_toggle.click()
+            settle(100)
             assert w.side.isVisible() and w.stack.currentIndex() == 0
             QTest.mouseClick(first, Qt.LeftButton)
             wait_for(lambda: w.stack.currentIndex() == 1)
