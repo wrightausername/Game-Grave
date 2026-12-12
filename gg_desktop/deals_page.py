@@ -66,6 +66,9 @@ QFrame#dealCardFree { background:#0f1209; border:1px solid rgba(246,190,36,90); 
 QFrame#dealCardFree:hover { border:1px solid rgba(246,190,36,200); background:#15180d; }
 QFrame#dealsShowcase { background:#0a1118; border:1px solid #1d2b39; border-top:3px solid #e0233f; border-radius:14px; }
 QFrame#dealsShowcaseFree { background:#0d1110; border:1px solid #2e2a17; border-top:3px solid #f6be24; border-radius:14px; }
+QFrame#dealsShowcaseBig { background:#0a0f17; border:1px solid #1a2a40; border-top:3px solid #3f8cff; border-radius:14px; }
+QLabel#dealsTagBig { background:#1f4f99; color:#ffffff; font-size:12px; font-weight:800; letter-spacing:1px;
+                     border-radius:7px; padding:3px 9px; }
 QLabel#dealsShowTitle { font-size:24px; font-weight:800; color:#ffffff; }
 QLabel#dealsTagHot { background:#9b1229; color:#ffffff; font-size:12px; font-weight:800; letter-spacing:1px;
                      border-radius:7px; padding:3px 9px; }
@@ -215,9 +218,10 @@ def refresh_pictures(window):
 CARD_W, ART_H = 214, 100
 BIG_W, BIG_ART = 262, 122          # the Best deals and Free to keep showcases (owner, 2026-12-12: "larger and more eye catching")
 BIG_MIN, BIG_MAX = 250, 380        # showcase cards stretch to fill their row, between these widths
-SHOWCASE_FIRST = 6                 # Best deals shows its top six big; "Show more" reveals the rest
+SHOWCASE_FIRST = 6                 # Best deals and Big games show their top six big; "Show more" reveals the rest
 SHOWCASE = {"best": ("dealsShowcase", "dealsTagHot", "HOT DEALS"),
-            "free": ("dealsShowcaseFree", "dealsTagFree", "FREE · LIMITED TIME")}
+            "free": ("dealsShowcaseFree", "dealsTagFree", "FREE · LIMITED TIME"),
+            "big": ("dealsShowcaseBig", "dealsTagBig", "AAA SALE")}     # owner, 2026-12-12: "do the same thing with big games"
 
 
 def fit_lines(text, metrics, width, lines):
@@ -562,7 +566,7 @@ def build_front(window, holder):
             if flow is not None:
                 flow.addWidget(card)
         if show:
-            more = cards[SHOWCASE_FIRST:] if key == "best" else []
+            more = cards[SHOWCASE_FIRST:] if key in ("best", "big") else []
             for card in more:
                 card.off = True
                 card.hide()

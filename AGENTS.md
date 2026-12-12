@@ -1692,4 +1692,5 @@ to be larger and more eye catching"). Deals only (`deals_core`, `deals_page`, `a
   with "Show N more". Big games, big discounts keeps the normal cards.
 - Covered by `tests/test_deals.py` (`FollowAndHide`) and `tools/deals_smoke.py` (hover buttons, follow, chime with a drop, sound
   switch, hide from every row, Undo, Hidden games, never announced as free, showcase fills its row at 960/1280/1600).
-
+- Big games, big discounts is a showcase too (owner, 2026-12-12: "do the same thing with big games big discounts"): blue top line,
+  "AAA SALE" pill, big cards that fill the row, top 6 with "Show N more". No storefront row uses the small cards now.

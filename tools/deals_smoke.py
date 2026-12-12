@@ -403,7 +403,7 @@ def main():
             # The Best deals and Free to keep showcases (owner, 2026-12-12: "larger and more eye catching"): framed
             # panels, bigger cards that fill the row, bigger than the Big games row's cards.
             grids = window.findChildren(deals_page.ShowcaseGrid)
-            assert len(grids) == 2
+            assert len(grids) == 3, "Best deals, Free to keep and Big games are all showcases"
             for width in (960, 1280, 1600):
                 window.resize(width, 760)
                 settle(200)
@@ -413,8 +413,8 @@ def main():
                     row = [c for c in cards_in if c.y() == cards_in[0].y()]
                     used = row[-1].geometry().right() - row[0].x()
                     assert used >= grid.width() - 60 or len(row) == len(cards_in), ("fills its row", width, used, grid.width())
-                small = [c for c in shown_cards() if not c.big]
-                assert all(c.width() > small[0].width() for g in grids for c in g.shown()), "showcase cards are bigger"
+                assert all(c.big and c.width() > deals_page.CARD_W for g in grids for c in g.shown()), \
+                    "showcase cards are bigger than the old small cards"
                 assert w.stack.widget(0).grab().save(str(args.output / f"deals-showcase-{width}.png"))
                 assert window.page.horizontalScrollBar().maximum() == 0, f"sideways scroll at {width}"
             window.resize(1280, 760)
