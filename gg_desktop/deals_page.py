@@ -11,7 +11,7 @@ import os
 import time
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QDoubleSpinBox, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QPushButton, QSizePolicy, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -23,7 +23,7 @@ from gg_desktop.header_banner import HeaderBannerArtwork
 
 SUBTITLE = "Cheapest prices for any game, plus a wishlist that watches them."
 FIRST_WATCH_MS = 2 * 60 * 1000
-WATCH_TICK_MS = 30 * 60 * 1000
+WATCH_TICK_MS = 15 * 60 * 1000    # followed games are due every hour (dc.WISH_HOURS); a tick costs nothing when not due
 STARTUP_MS = 8 * 1000          # Deals starts finding things this long after Game Grave opens (owner, 2026-12-04)
 STARTUP_RETRY_MS = 30 * 1000   # while a game, scan or clean-up runs, it looks again this often
 STARTUP_TRIES = 40             # about 20 minutes of looking; after that the 30-minute watch takes over
@@ -57,6 +57,22 @@ QLabel#dealAbout { font-size:12px; color:#a7b4c2; }
 QLabel#dealRating { font-size:12px; color:#7fd7ff; }
 QLabel#dealsRowTitle { font-size:17px; font-weight:800; color:#ffffff; }
 QPushButton#dealsBack { padding:4px 10px; }
+QPushButton#dealHover { background:rgba(6,10,14,215); color:#f2f5f8; border:1px solid #2a3a4a; border-radius:8px;
+                        padding:3px 9px; font-size:12px; font-weight:700; }
+QPushButton#dealHover:hover { border:1px solid rgba(255,40,74,170); background:rgba(20,10,14,235); }
+QPushButton#dealHoverOn { background:rgba(29,122,69,225); color:#ffffff; border:1px solid #32d67a; border-radius:8px;
+                          padding:3px 9px; font-size:12px; font-weight:700; }
+QFrame#dealCardFree { background:#0f1209; border:1px solid rgba(246,190,36,90); border-radius:12px; }
+QFrame#dealCardFree:hover { border:1px solid rgba(246,190,36,200); background:#15180d; }
+QFrame#dealsShowcase { background:#0a1118; border:1px solid #1d2b39; border-top:3px solid #e0233f; border-radius:14px; }
+QFrame#dealsShowcaseFree { background:#0d1110; border:1px solid #2e2a17; border-top:3px solid #f6be24; border-radius:14px; }
+QLabel#dealsShowTitle { font-size:24px; font-weight:800; color:#ffffff; }
+QLabel#dealsTagHot { background:#9b1229; color:#ffffff; font-size:12px; font-weight:800; letter-spacing:1px;
+                     border-radius:7px; padding:3px 9px; }
+QLabel#dealsTagFree { background:#a86f00; color:#ffffff; font-size:12px; font-weight:800; letter-spacing:1px;
+                      border-radius:7px; padding:3px 9px; }
+QLabel#dealsCount { font-size:13px; font-weight:700; color:#8fa0b3; }
+QFrame#dealsHiddenBar { background:#0b131b; border:1px solid #1b2836; border-radius:10px; }
 """
 
 
@@ -197,6 +213,11 @@ def refresh_pictures(window):
 
 # ------------------------------------------------------------------ storefront pieces
 CARD_W, ART_H = 214, 100
+BIG_W, BIG_ART = 262, 122          # the Best deals and Free to keep showcases (owner, 2026-12-12: "larger and more eye catching")
+BIG_MIN, BIG_MAX = 250, 380        # showcase cards stretch to fill their row, between these widths
+SHOWCASE_FIRST = 6                 # Best deals shows its top six big; "Show more" reveals the rest
+SHOWCASE = {"best": ("dealsShowcase", "dealsTagHot", "HOT DEALS"),
+            "free": ("dealsShowcaseFree", "dealsTagFree", "FREE · LIMITED TIME")}
 
 
 def fit_lines(text, metrics, width, lines):
@@ -218,14 +239,19 @@ def fit_lines(text, metrics, width, lines):
 
 
 class DealCard(QFrame):
-    """One game on the storefront: its picture, discount badge, price, usual price, store and Steam rating."""
+    """One game on the storefront: its picture, discount badge, price, usual price, store and Steam rating. Hovering shows
+    Follow (the wishlist) and Not interested (owner, 2026-12-12), also on right-click and for keyboard focus."""
     clicked = Signal(str)
+    hide_me = Signal(object)
+    follow_me = Signal(object)
 
-    def __init__(self, window, deal):
+    def __init__(self, window, deal, big=False):
         super().__init__()
         self.deal = deal
-        self.setObjectName("dealCard")
-        self.setFixedWidth(CARD_W)
+        self.card_w, art_h = (BIG_W, BIG_ART) if big else (CARD_W, ART_H)
+        self.window_, self.big = window, big
+        self.setObjectName("dealCardFree" if big and deal.price == 0 else "dealCard")
+        self.setFixedWidth(self.card_w)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(f"{deal.title}, {dc.price_text(deal.price)} at {deal.store}")
         self.setToolTip(f"{deal.title}: every store's price")
@@ -233,17 +259,30 @@ class DealCard(QFrame):
         lay.setContentsMargins(0, 0, 0, 10)
         lay.setSpacing(5)
         self.art = QLabel()
-        self.art.setFixedSize(CARD_W - 2, ART_H)
+        self.art.setFixedSize(self.card_w - 2, art_h)
         self.art.setAlignment(Qt.AlignCenter)
         self.art.setStyleSheet("background:#111b25;border-top-left-radius:11px;border-top-right-radius:11px;")
         lay.addWidget(self.art)
         self.art_url = dc.art_url(deal.steam_app_id, deal.thumb)
-        picture(window, self.art_url, QSize(CARD_W - 2, ART_H), self.art, fallback=deal.thumb)
+        picture(window, self.art_url, QSize(self.card_w - 2, art_h), self.art, fallback=deal.thumb)
+        self.follow_button = QPushButton("+ Follow", self.art)
+        self.follow_button.setCursor(Qt.PointingHandCursor)
+        self.follow_button.clicked.connect(lambda: self.follow_me.emit(self.deal))
+        self.skip_button = QPushButton("Not interested", self.art)
+        self.skip_button.setObjectName("dealHover")
+        self.skip_button.setCursor(Qt.PointingHandCursor)
+        self.skip_button.setAccessibleName(f"Not interested in {deal.title}")
+        self.skip_button.setToolTip("Hide this game from Deals. Undo right after, or bring it back from Hidden games.")
+        self.skip_button.clicked.connect(lambda: self.hide_me.emit(self.deal))
+        self.set_following(dc.on_wishlist(dc.wishlist(window.settings), deal.game_id))
+        self._show_hover(False)
         inner = QVBoxLayout()
         inner.setContentsMargins(10, 0, 10, 0)
         inner.setSpacing(3)
         title = _text(deal.title, "dealCardTitle")
-        title.setFixedHeight(36)
+        if big:
+            title.setStyleSheet("font-size:15px;")
+        title.setFixedHeight(40 if big else 36)
         title.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         inner.addWidget(title)
         self.about = _text("", "dealAbout")            # what the game is, from Steam's store page (filled in a moment)
@@ -262,7 +301,11 @@ class DealCard(QFrame):
         badge = _text("FREE" if free else f"-{deal.savings}%", "dealBadgeFree" if free else "dealBadge", wrap=False)
         if deal.savings or free:
             prices.addWidget(badge)
-        prices.addWidget(_text(dc.price_text(deal.price), "dealFree" if free else "dealPrice", wrap=False))
+        now = _text(dc.price_text(deal.price), "dealFree" if free else "dealPrice", wrap=False)
+        if big:
+            now.setStyleSheet("font-size:19px;")
+            badge.setStyleSheet("font-size:13px;padding:2px 7px;")
+        prices.addWidget(now)
         if deal.retail and deal.retail > deal.price:
             old = _text(dc.price_text(deal.retail), "dealOld", wrap=False)
             font = old.font()
@@ -291,8 +334,72 @@ class DealCard(QFrame):
         if not text:
             self.about.setText("" if not known else "No Steam description for this one. Pick it for the store's page.")
             return
-        self.about.setText(fit_lines(text, self.about.fontMetrics(), CARD_W - 22, 3))
+        self._about_text = text
+        self.about.setText(fit_lines(text, self.about.fontMetrics(), self.card_w - 22, 3))
         self.setToolTip(f"{self.deal.title}: {text}\n\nPick it for its pictures, trailers and every store's price.")
+
+    def set_following(self, on):
+        self.following = bool(on)
+        self.follow_button.setText("✓ Following" if on else "+ Follow")
+        self.follow_button.setObjectName("dealHoverOn" if on else "dealHover")
+        self.follow_button.setAccessibleName(("Stop following " if on else "Follow ") + self.deal.title)
+        self.follow_button.setToolTip("Following: Game Grave checks its price every hour while it runs and tells you, with a "
+                                      "sound, when it drops. Click to stop following." if on else
+                                      "Follow this game: you get a notice and a sound when a better deal appears.")
+        self.follow_button.style().unpolish(self.follow_button)
+        self.follow_button.style().polish(self.follow_button)
+        self._place_hover()
+
+    def set_width(self, width):
+        """Showcase cards fill their row: the card, its 16:7.5 picture and the description follow the new width."""
+        width = int(width)
+        if width == self.card_w:
+            return
+        self.card_w = width
+        self.setFixedWidth(width)
+        self.art.setFixedSize(width - 2, round((width - 2) * 0.468))
+        picture(self.window_, self.art_url, self.art.size(), self.art, fallback=self.deal.thumb)
+        about = getattr(self, "_about_text", "")
+        if about:
+            self.about.setText(fit_lines(about, self.about.fontMetrics(), width - 22, 3))
+        self._place_hover()
+
+    def _place_hover(self):
+        for b in (self.follow_button, self.skip_button):
+            font = b.font()
+            font.setPixelSize(12)
+            font.setBold(True)
+            b.setFont(font)
+            b.setFixedSize(QFontMetrics(font).horizontalAdvance(b.text()) + 22, 24)
+        self.follow_button.move(6, 6)
+        self.skip_button.move(self.art.width() - self.skip_button.width() - 6, 6)
+
+    def _show_hover(self, on):
+        self.follow_button.setVisible(on or self.following)   # a followed game keeps its green mark
+        self.skip_button.setVisible(on)
+
+    def enterEvent(self, event):
+        self._show_hover(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._show_hover(self.hasFocus())
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event):
+        self._show_hover(True)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._show_hover(self.underMouse())
+        super().focusOutEvent(event)
+
+    def contextMenuEvent(self, event):
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        menu.addAction("Stop following" if self.following else "Follow this game", lambda: self.follow_me.emit(self.deal))
+        menu.addAction("Not interested", lambda: self.hide_me.emit(self.deal))
+        menu.exec(event.globalPos())
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -303,7 +410,49 @@ class DealCard(QFrame):
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.clicked.emit(self.deal.game_id)
             return
+        if event.key() == Qt.Key_Delete:
+            self.hide_me.emit(self.deal)
+            return
         super().keyPressEvent(event)
+
+
+class ShowcaseGrid(QWidget):
+    """The showcase's cards in even columns that fill the width (2 at 1280 px, 3 or more on wide windows)."""
+
+    def __init__(self, cards, spacing=12):
+        super().__init__()
+        from PySide6.QtWidgets import QGridLayout
+        self.cards, self.columns = cards, 0
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(spacing)
+        self.grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.arrange(BIG_W * 2 + spacing)
+
+    def shown(self):
+        return [c for c in self.cards if isValid(c) and not getattr(c, "off", False)]
+
+    def arrange(self, width, force=False):
+        gap = self.grid.spacing()
+        cols = max(1, (max(1, width) + gap) // (BIG_MIN + gap))
+        card_w = min(BIG_MAX, (width - gap * (cols - 1)) // cols) if width > BIG_MIN else max(200, width)
+        if cols != self.columns or force:
+            self.columns = cols
+            for c in self.cards:
+                if isValid(c):
+                    self.grid.removeWidget(c)
+            for n, c in enumerate(self.shown()):
+                self.grid.addWidget(c, n // cols, n % cols)
+        for c in self.shown():
+            c.set_width(card_w)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.arrange(event.size().width())
+
+    def minimumSizeHint(self):
+        return QSize(200, super().minimumSizeHint().height())
 
 
 class DealMeter(QWidget):
@@ -369,25 +518,71 @@ def build_front(window, holder):
         return
     from gg_desktop.insight_widgets import ActionFlow
     for key, title, note, _params in dc.FRONT:
-        deals = st.front.get(key) or []
+        deals = dc.visible(st.front.get(key) or [], window.settings)     # "Not interested" games stay off the storefront
         if not deals:
             continue
+        show = SHOWCASE.get(key)
+        target = holder
+        if show:                     # Best deals and Free to keep: a framed showcase with big cards
+            frame = QFrame()
+            frame.setObjectName(show[0])
+            target = QVBoxLayout(frame)
+            target.setContentsMargins(16, 12, 16, 14)
+            target.setSpacing(6)
+            holder.addSpacing(6)
+            holder.addWidget(frame)
+            holder.addSpacing(6)
         head = QHBoxLayout()
-        head.addWidget(_text(title, "dealsRowTitle", wrap=False))
+        head.setSpacing(10)
+        head.addWidget(_text(title, "dealsShowTitle" if show else "dealsRowTitle", wrap=False))
+        if show:
+            head.addWidget(_text(show[2], show[1], wrap=False), 0, Qt.AlignVCenter)
         head.addStretch(1)
-        holder.addLayout(head)
-        holder.addWidget(_text(note, "dealsNote"))
-        flow = ActionFlow(spacing=10)
+        if show:
+            head.addWidget(_text(f"{len(deals)} {'game' if len(deals) == 1 else 'games'}", "dealsCount", wrap=False))
+        target.addLayout(head)
+        target.addWidget(_text(note, "dealsNote"))
+        flow = None if show else ActionFlow(spacing=10)
+        cards = []
         for deal in deals:
-            card = DealCard(window, deal)
+            card = DealCard(window, deal, big=bool(show))
             card.setFocusPolicy(Qt.StrongFocus)
             card.clicked.connect(lambda game_id: pick(window, game_id))
-            flow.addWidget(card)
-        box = QWidget()
-        box.setLayout(flow)
-        holder.addWidget(box)
+            card.hide_me.connect(lambda deal: not_interested(window, deal))
+            card.follow_me.connect(lambda deal: follow_from_card(window, deal))
+            cards.append(card)
+            if flow is not None:
+                flow.addWidget(card)
+        if show:
+            more = cards[SHOWCASE_FIRST:] if key == "best" else []
+            for card in more:
+                card.off = True
+                card.hide()
+            box = ShowcaseGrid(cards)
+            target.addWidget(box)
+            if more:
+                extra = _button(f"Show {len(more)} more", lambda: None)
+
+                def reveal(_=False, grid=box, rest=more, button=extra):
+                    for c in rest:
+                        if c.deal.game_id not in dc.hidden_ids(window.settings):
+                            c.off = False
+                            c.show()
+                    grid.arrange(grid.width(), force=True)
+                    button.hide()
+                extra.clicked.connect(reveal)
+                target.addWidget(extra, 0, Qt.AlignLeft)
+        else:
+            box = QWidget()
+            box.setLayout(flow)
+            target.addWidget(box)
     holder.addWidget(_text("Prices in US dollars, as CheapShark reports them. Descriptions are Steam's own. Pick a card "
-                           "for every store's price. Game Grave never buys anything.", "dealsNote"))
+                           "for every store's price. Hover a card to Follow it or mark it Not interested. Game Grave never "
+                           "buys anything.", "dealsNote"))
+    count = len(dc.hidden(window.settings))
+    if count:
+        holder.addWidget(_button(f"Hidden games ({count}): show again…", lambda: show_hidden(window),
+                                 tip="Games you marked Not interested. Pick any to bring them back to Deals."), 0, Qt.AlignLeft)
     holder.addStretch(1)
     load_about(window, front_deals(window))
 
@@ -476,7 +671,7 @@ def load_front(window, force=False):
 
 def front_deals(window):
     st = state(window)
-    return [d for key, *_r in dc.FRONT for d in (st.front.get(key) or [])]
+    return dc.visible([d for key, *_r in dc.FRONT for d in (st.front.get(key) or [])], window.settings)
 
 
 def prefetch(window):
@@ -542,6 +737,16 @@ def build(window):
     w.status = _text("Official stores come from CheapShark (prices in US dollars). Key reseller prices need your free "
                      "GG.deals key. Game Grave never buys anything; it opens the store's page.", "dealsNote")
     page.content.addWidget(w.status)
+    w.hidden_bar = QFrame()
+    w.hidden_bar.setObjectName("dealsHiddenBar")
+    bar2 = QHBoxLayout(w.hidden_bar)
+    bar2.setContentsMargins(12, 6, 8, 6)
+    w.hidden_text = _text("", "dealsText")
+    bar2.addWidget(w.hidden_text, 1)
+    w.hidden_undo = _button("Undo", lambda: undo_hide(window), primary=True)
+    bar2.addWidget(w.hidden_undo)
+    w.hidden_bar.hide()
+    page.content.addWidget(w.hidden_bar)
 
     main = QHBoxLayout()
     main.setSpacing(12)
@@ -590,6 +795,13 @@ def build(window):
     w.free_alerts.setChecked(dc.free_alerts_on(self.settings))
     w.free_alerts.toggled.connect(lambda on: toggle_free_alerts(self, on))
     left.addWidget(w.free_alerts)
+    w.sound = QCheckBox("Play a sound with deal alerts")
+    w.sound.setAccessibleName("Deal alert sound")
+    w.sound.setToolTip("A short chime when a game you follow gets a better deal, or a game goes free to keep. Never while "
+                       "you play: Game Grave doesn't check prices then.")
+    w.sound.setChecked(dc.sound_on(self.settings))
+    w.sound.toggled.connect(lambda on: _save(self, dict(self.settings, **{dc.SOUND_KEY: bool(on)})))
+    left.addWidget(w.sound)
     holder = QWidget()
     holder.setLayout(left)
     holder.setMinimumWidth(250)
@@ -930,7 +1142,7 @@ def add_to_wishlist(window):
         return
     if _save(window, dc.with_wishlist(window.settings, items)):
         w.status.setText(f"{st.game.title} is on your wishlist. Game Grave checks its price when it starts and every "
-                         "few hours while it runs, and tells you quietly when it drops.")
+                         "hour while it runs, and tells you with a notice and a sound when it drops.")
         fill_wishlist(window)
         show_game(window)
 
@@ -967,9 +1179,9 @@ def fill_wishlist(window):
         empty.setFlags(Qt.NoItemFlags)
         w.wish.addItem(empty)
     when = window.settings.get(dc.CHECKED_KEY)
-    w.checked.setText(("Last checked " + time.strftime("%b %d, %I:%M %p", time.localtime(float(when))) +
-                       f". Checked when Game Grave starts and every {dc.WATCH_HOURS} hours, never while you play.")
-                      if when else f"Checked when Game Grave starts and every {dc.WATCH_HOURS} hours, never while you play.")
+    every = "Checked when Game Grave starts and every hour, never while you play."
+    w.checked.setText(("Last checked " + time.strftime("%b %d, %I:%M %p", time.localtime(float(when))) + ". " + every)
+                      if when else every)
     w.check.setEnabled(bool(items) and not state(window).checking)
     sync_wish_buttons(window)
     refresh_pictures(window)
@@ -1022,6 +1234,7 @@ def notify_drops(window, news, manual=False):
         if manual and widgets(window) is not None:
             widgets(window).status.setText("No price drops on your wishlist since the last check.")
         return
+    play_chime(window)
     if len(news) <= 2:
         for title, message in news:
             comfort.notify(window, f"Price drop: {title}", message, "good", "tab:Deals")
@@ -1033,7 +1246,7 @@ def notify_drops(window, news, manual=False):
 
 def install(window):
     """The quiet watch. A few seconds after start Deals loads the storefront and checks the wishlist and free games once
-    (`startup`). Then every 30 minutes it asks for wishlist prices and free games only when the last check is 6+ hours old,
+    (`startup`). Then every 15 minutes it asks for wishlist prices once the last check is an hour old, free games once it is 6+ hours old,
     and reloads the storefront once it is an hour old; never while a game, scan or clean-up is running."""
     if getattr(window, "reference_preview", False):
         return
@@ -1088,7 +1301,7 @@ def refresh_front(window, now=None):
 
 
 def watch_tick(window, now=None):
-    """Wishlist prices and free game alerts, each at most every 6 hours, never while a game, scan or clean-up runs."""
+    """Followed (wishlist) games every hour, free game alerts every 6 hours, never while a game, scan or clean-up runs."""
     if busy(window):
         return False
     ran = False
@@ -1116,6 +1329,7 @@ def check_free(window, now=None):
         _save(window, updated)
         message = dc.free_message(fresh)
         if message:
+            play_chime(window)
             comfort.notify(window, message[0], message[1], "good", "tab:Deals")
     _run(window, deals_net.free_now, done)
     return True
@@ -1127,3 +1341,160 @@ def toggle_free_alerts(window, on):
     if w is not None:
         w.status.setText("Game Grave will tell you quietly when a store gives a game away." if on else
                          "Free game alerts are off. The Free to keep row still shows today's giveaways.")
+
+
+# ------------------------------------------------------------------ follow, "Not interested" and the chime (owner, 2026-12-12:
+# "if you follow a game when a deal become available and you have the app open you should recieve some sort of notification
+# or sound effect or both... if you hover a mouse over something and click lets say 'not interested' it no longer appears")
+CHIME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "sounds", "deal_chime.wav")
+
+
+def play_chime(window):
+    """A short chime with a deal alert, unless the Deals switch is off. Windows' own player, asynchronous: it never waits,
+    loads no video or audio library of Game Grave's, and a missing file or sound device stays silent."""
+    if not dc.sound_on(window.settings) or getattr(window, "reference_preview", False):
+        return False
+    if os.environ.get("GAME_GRAVE_DEALS_SOUND") == "0":
+        return False
+    try:
+        import winsound
+        winsound.PlaySound(CHIME, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        return True
+    except Exception:
+        return False
+
+
+def _cards(window):
+    w = widgets(window)
+    parent = w.front_lay.parentWidget() if w is not None else None
+    return [c for c in (parent.findChildren(DealCard) if parent else []) if isValid(c)]
+
+
+def follow_from_card(window, deal):
+    """Follow (or stop following) a storefront card's game: the same wishlist as Add to wishlist."""
+    items = dc.wishlist(window.settings)
+    following = dc.on_wishlist(items, deal.game_id)
+    try:
+        items = dc.remove_item(items, deal.game_id) if following else dc.follow_item(items, deal)
+    except ValueError as exc:
+        window.error("Wishlist is full", str(exc))
+        return
+    if not _save(window, dc.with_wishlist(window.settings, items)):
+        return
+    for card in _cards(window):
+        if card.deal.game_id == deal.game_id:
+            card.set_following(not following)
+            card._show_hover(card.underMouse() or card.hasFocus())
+    fill_wishlist(window)
+    w = widgets(window)
+    if w is not None:
+        w.status.setText(f"Stopped following {deal.title}." if following else
+                         f"Following {deal.title} at {dc.price_text(deal.price)}. Game Grave checks its price every hour "
+                         "while it runs and tells you, with a notice and a sound, when a better deal appears.")
+
+
+def not_interested(window, deal):
+    """Hide a game from the storefront (every row it's in) and from free game alerts. Kept in settings; Undo right away,
+    or Hidden games brings it back later. Following it is a separate choice and stays as it is."""
+    if not _save(window, dc.hide(window.settings, deal.game_id, deal.title)):
+        return
+    st = state(window)
+    st.last_hidden = deal
+    for card in _cards(window):
+        if card.deal.game_id == deal.game_id:
+            card.off = True
+            card.hide()
+    w = widgets(window)
+    if w is None:
+        return
+    for grid in w.front_lay.parentWidget().findChildren(ShowcaseGrid):
+        grid.arrange(grid.width(), force=True)      # close the gap the hidden card left
+    w.hidden_text.setText(f"{deal.title} won't show in Deals anymore.")
+    w.hidden_bar.show()
+    st.hide_stamp = getattr(st, "hide_stamp", 0) + 1
+    mine = st.hide_stamp
+    QTimer.singleShot(12000, lambda: _fade_bar(window, mine))
+    _refresh_hidden_count(window)
+
+
+def _fade_bar(window, stamp):
+    w = widgets(window)
+    if w is not None and isValid(w.hidden_bar) and getattr(state(window), "hide_stamp", 0) == stamp:
+        w.hidden_bar.hide()
+
+
+def undo_hide(window):
+    deal = getattr(state(window), "last_hidden", None)
+    w = widgets(window)
+    if w is not None:
+        w.hidden_bar.hide()
+    if deal is None:
+        return
+    state(window).last_hidden = None
+    unhide(window, [deal.game_id])
+
+
+def unhide(window, game_ids):
+    if _save(window, dc.unhide(window.settings, game_ids)):
+        w = widgets(window)
+        if w is not None:
+            w.hidden_bar.hide()
+            build_front(window, w.front_lay)
+
+
+def _refresh_hidden_count(window):
+    """The Hidden games button follows the count without rebuilding the rows (no jump in the page)."""
+    w = widgets(window)
+    if w is None:
+        return
+    count = len(dc.hidden(window.settings))
+    caption = f"Hidden games ({count}): show again…"
+    found = None
+    for n in range(w.front_lay.count()):
+        item = w.front_lay.itemAt(n).widget()
+        if isinstance(item, QPushButton) and item.text().startswith("Hidden games"):
+            found = item
+    if found is not None:
+        found.setText(caption)
+        found.setAccessibleName(caption.replace("…", ""))
+        return
+    spot = max(0, w.front_lay.count() - 1)          # just above the closing stretch
+    w.front_lay.insertWidget(spot, _button(caption, lambda: show_hidden(window),
+                                           tip="Games you marked Not interested. Pick any to bring them back to Deals."),
+                             0, Qt.AlignLeft)
+
+
+def show_hidden(window):
+    """Games marked Not interested, newest first; tick any to show them in Deals again."""
+    from PySide6.QtWidgets import QDialog
+    items = list(reversed(dc.hidden(window.settings)))
+    dialog = QDialog(window)
+    dialog.setWindowTitle("Hidden games")
+    dialog.setStyleSheet(STYLE)
+    dialog.resize(420, 460)
+    lay = QVBoxLayout(dialog)
+    lay.addWidget(_text("Games you marked Not interested. They stay off the storefront and out of free game alerts. "
+                        "Search still finds them.", "dealsNote"))
+    listing = QListWidget()
+    listing.setObjectName("dealsList")
+    listing.setAccessibleName("Hidden games")
+    listing.setSelectionMode(QAbstractItemView.ExtendedSelection)
+    for i in items:
+        row = QListWidgetItem(i["title"])
+        row.setData(Qt.UserRole, i["game_id"])
+        listing.addItem(row)
+    lay.addWidget(listing, 1)
+    buttons = QHBoxLayout()
+    buttons.addWidget(_button("Close", dialog.reject))
+    buttons.addStretch(1)
+    every = _button("Show all again", lambda: (unhide(window, [i["game_id"] for i in items]), dialog.accept()))
+    picked = _button("Show selected again", lambda: (unhide(window, [r.data(Qt.UserRole) for r in listing.selectedItems()]),
+                                                      dialog.accept()), primary=True)
+    picked.setEnabled(False)
+    listing.itemSelectionChanged.connect(lambda: picked.setEnabled(bool(listing.selectedItems())))
+    buttons.addWidget(every)
+    buttons.addWidget(picked)
+    lay.addLayout(buttons)
+    window._deals_hidden_dialog = dialog
+    dialog.open()
+    return dialog

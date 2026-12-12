@@ -316,13 +316,101 @@ def main():
             assert len(notices) == 1 and notices[0][0] == "Price drop: Portal 2", notices
             assert window.settings[dc.DROPS_KEY][-1]["title"] == "Portal 2"
             assert "$1.49 at Fanatical (was $1.99)" in notices[0][1] and "target" in notices[0][1]
-            assert deals_page.watch_tick(window) is False, "not again until the next six-hour window"
+            assert deals_page.watch_tick(window) is False, "not again until the next hourly window"
             window.settings = dict(window.settings, **{dc.CHECKED_KEY: 0, dc.FREE_CHECKED_KEY: time.time()})
             assert deals_page.watch_tick(window) is True
             wait_for(lambda: not deals_page.state(window).checking)
             assert len(notices) == 1, "the same price never notifies twice"
             assert "$1.49 at Fanatical" in w.wish.item(0).text()
             assert window.grab().save(str(args.output / "deals-wishlist-1280.png"))
+
+            # Follow and Not interested from a storefront card (owner, 2026-12-12). Hovering shows both buttons; a
+            # followed game's price drop and a new giveaway play the chime with their notice; Not interested takes the
+            # game off every row and out of free alerts, with Undo and a Hidden games list.
+            assert dc.WISH_HOURS == 1 and "every hour" in w.checked.text(), w.checked.text()
+            assert w.sound.isChecked() and dc.sound_on(window.settings)
+            w.back.click() if w.stack.currentIndex() == 1 else None
+            settle(100)
+            card = next(c for c in shown_cards() if c.deal.title == "Deal Game 1")
+            assert not card.skip_button.isVisible() and not card.follow_button.isVisible()
+            QTest.mouseMove(card, card.rect().center())
+            settle(60)
+            if not card.skip_button.isVisible():             # offscreen platforms may not deliver Enter: use focus
+                card.setFocus()
+                settle(60)
+            assert card.skip_button.isVisible() and card.follow_button.isVisible(), "hover shows Follow and Not interested"
+            assert window.grab().save(str(args.output / "deals-card-hover.png"))
+            chimes = []
+            with patch("gg_desktop.deals_page.play_chime", side_effect=lambda win: chimes.append(1) or True):
+                card.follow_button.click()
+                settle()
+                assert dc.on_wishlist(dc.wishlist(window.settings), "701") and card.following
+                assert card.follow_button.text() == "✓ Following" and "Following Deal Game 1" in w.status.text()
+                assert any("Deal Game 1" in w.wish.item(n).text() for n in range(w.wish.count()))
+                notices.clear()
+                deals_page.notify_drops(window, [("Deal Game 1", "$0.50 at Steam (was $1.99).")])
+                assert chimes == [1] and notices[-1][0] == "Price drop: Deal Game 1", (chimes, notices)
+            w.sound.setChecked(False)
+            assert not dc.sound_on(window.settings)
+            assert deals_page.play_chime(window) is False, "the sound switch off stays silent"
+            w.sound.setChecked(True)
+            assert dc.sound_on(window.settings)
+            card.follow_button.click()                       # click again: stop following
+            settle()
+            assert not dc.on_wishlist(dc.wishlist(window.settings), "701") and card.follow_button.text() == "+ Follow"
+
+            twins = [c for c in shown_cards() if c.deal.game_id == card.deal.game_id]
+            card.skip_button.click()
+            settle(100)
+            assert all(not c.isVisible() for c in twins), "gone from every row it was in"
+            assert "701" in dc.hidden_ids(window.settings) and w.hidden_bar.isVisible()
+            assert "Deal Game 1" in w.hidden_text.text()
+            assert any(isinstance(b, QPushButton) and b.text() == "Hidden games (1): show again…"
+                       for b in window.findChildren(QPushButton) if b.isVisible())
+            assert window.grab().save(str(args.output / "deals-not-interested.png"))
+            w.hidden_undo.click()
+            settle(150)
+            assert "701" not in dc.hidden_ids(window.settings) and not w.hidden_bar.isVisible()
+            assert any(c.deal.game_id == "701" for c in shown_cards()), "Undo brings it back"
+            free_card = next(c for c in shown_cards() if c.deal.title == "Free Game")
+            free_card.hide_me.emit(free_card.deal)          # right-click and Delete use the same signal
+            settle(100)
+            assert not any(c.deal.title == "Free Game" for c in shown_cards())
+            _settings, fresh = dc.free_update(dict(window.settings, **{dc.FREE_SEEN_KEY: []}),
+                                              dc.parse_deals(FREE, dc.parse_stores(STORES)))
+            assert fresh == [], "a Not interested game is never announced as free"
+            deals_page.build_front(window, w.front_lay)       # leaving and coming back keeps it hidden
+            settle(150)
+            assert not any(c.deal.title == "Free Game" for c in shown_cards())
+            dialog = deals_page.show_hidden(window)
+            settle()
+            listing = dialog.findChild(deals_page.QListWidget)
+            assert listing.count() == 1 and listing.item(0).text() == "Free Game"
+            listing.item(0).setSelected(True)
+            assert dialog.grab().save(str(args.output / "deals-hidden-games.png"))
+            next(b for b in dialog.findChildren(QPushButton) if b.text() == "Show selected again").click()
+            settle(150)
+            assert dc.hidden(window.settings) == [] and any(c.deal.title == "Free Game" for c in shown_cards())
+            assert not w.hidden_bar.isVisible()
+            # The Best deals and Free to keep showcases (owner, 2026-12-12: "larger and more eye catching"): framed
+            # panels, bigger cards that fill the row, bigger than the Big games row's cards.
+            grids = window.findChildren(deals_page.ShowcaseGrid)
+            assert len(grids) == 2
+            for width in (960, 1280, 1600):
+                window.resize(width, 760)
+                settle(200)
+                for grid in grids:
+                    cards_in = grid.shown()
+                    assert cards_in and all(c.width() >= 200 for c in cards_in)
+                    row = [c for c in cards_in if c.y() == cards_in[0].y()]
+                    used = row[-1].geometry().right() - row[0].x()
+                    assert used >= grid.width() - 60 or len(row) == len(cards_in), ("fills its row", width, used, grid.width())
+                small = [c for c in shown_cards() if not c.big]
+                assert all(c.width() > small[0].width() for g in grids for c in g.shown()), "showcase cards are bigger"
+                assert w.stack.widget(0).grab().save(str(args.output / f"deals-showcase-{width}.png"))
+                assert window.page.horizontalScrollBar().maximum() == 0, f"sideways scroll at {width}"
+            window.resize(1280, 760)
+            settle(100)
 
             # Remove, narrow window, everything still fits.
             w.wish.setCurrentRow(0)
@@ -339,7 +427,8 @@ def main():
             settle()
     print("PASS: Deals tab: Library row, storefront rows with cards, search, stores cheapest first, Open store through CheapShark's link, reseller searches "
           "without a key, GG.deals keyshop prices with one, wishlist with target, watch skipped while playing, one quiet notice "
-          "per real drop, remove, no sideways scroll.")
+          "per real drop, remove, no sideways scroll; Follow and Not interested on hover, chime with alerts, Undo and "
+          "Hidden games, hidden games never announced.")
 
     if args.offline:
         return

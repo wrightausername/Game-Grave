@@ -164,9 +164,41 @@ class Wishlist(unittest.TestCase):
         same, news = dc.refreshed(items, {})
         self.assertEqual((same, news), (items, []))
         self.assertTrue(dc.due({}, now=1_800_000_000))
-        self.assertFalse(dc.due({dc.CHECKED_KEY: 1000}, now=1000 + 3600))
-        self.assertTrue(dc.due({dc.CHECKED_KEY: 1000}, now=1000 + dc.WATCH_HOURS * 3600))
+        self.assertFalse(dc.due({dc.CHECKED_KEY: 1000}, now=1000 + 1800))
+        self.assertTrue(dc.due({dc.CHECKED_KEY: 1000}, now=1000 + dc.WISH_HOURS * 3600))
+        self.assertEqual(dc.WISH_HOURS, 1, "followed games are checked every hour")
         self.assertEqual(len(dc.batches([{"game_id": str(n)} for n in range(60)])), 3)
+
+
+
+class FollowAndHide(unittest.TestCase):
+    """Owner, 2026-12-12: following a game alerts when a deal appears; "Not interested" takes it off the Deals tab."""
+    def card(self, gid="9", price=19.99, savings=50, title="Hades"):
+        return dc.Deal(gid, title, "1145360", price, 39.99, savings, "GOG", "7", "https://www.cheapshark.com/redirect?dealID=x",
+                       "", 0, 0, "")
+
+    def test_follow_from_a_card_marks_todays_price(self):
+        items = dc.follow_item([], self.card(), now=5)
+        self.assertEqual((items[0]["notified"], items[0]["best"], items[0]["target"]), (19.99, 19.99, None))
+        self.assertEqual(dc.follow_item(items, self.card()), items, "following twice changes nothing")
+
+    def test_going_on_sale_after_follow_is_news(self):
+        items = [dict(dc.add_item([], game(10.0))[0], notified=None, best=None)]   # not sold anywhere when followed
+        _, news = dc.refreshed(items, {"612": game(8.0, savings=20)})
+        self.assertEqual(len(news), 1)
+        self.assertIn("20% off", news[0][1])
+
+    def test_not_interested_hides_from_storefront_and_free_alerts(self):
+        s = dc.hide({}, "9", "Hades")
+        s = dc.hide(s, "9", "Hades")
+        self.assertEqual(dc.hidden(s), [{"game_id": "9", "title": "Hades"}])
+        shown = dc.visible([self.card("9"), self.card("10", title="Doom")], s)
+        self.assertEqual([d.game_id for d in shown], ["10"])
+        _, fresh = dc.free_update(s, [self.card("9", 0, 100), self.card("10", 0, 100, "Doom")], now=1)
+        self.assertEqual([d.game_id for d in fresh], ["10"])
+        self.assertEqual(dc.hidden(dc.unhide(s, ["9"])), [])
+        self.assertTrue(dc.sound_on({}))
+        self.assertFalse(dc.sound_on({dc.SOUND_KEY: False}))
 
 
 if __name__ == "__main__":

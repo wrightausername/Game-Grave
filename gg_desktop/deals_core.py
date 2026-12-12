@@ -23,7 +23,11 @@ GGDEALS = "https://api.gg.deals/v1/prices/by-steam-app-id/"
 API_HOSTS = {"www.cheapshark.com", "api.gg.deals", "store.steampowered.com"}   # Steam: game descriptions only
 MAX_WISHLIST = 100
 BATCH = 25                 # CheapShark answers up to 25 games per request
-WATCH_HOURS = 6            # the wishlist is checked at most this often while Game Grave runs
+WATCH_HOURS = 6            # free game alerts are checked at most this often while Game Grave runs
+WISH_HOURS = 1             # followed (wishlist) games are checked this often (owner, 2026-12-12: notify when a deal appears)
+HIDDEN_KEY = "deals_hidden"        # games the user marked "Not interested" (owner, 2026-12-12)
+MAX_HIDDEN = 500
+SOUND_KEY = "deals_sound"          # a short chime with followed-game and free-game alerts, default on
 WISHLIST_KEY, CHECKED_KEY = "deals_wishlist", "deals_checked_at"
 FREE_ALERTS_KEY, FREE_CHECKED_KEY, FREE_SEEN_KEY, FREE_NOW_KEY = ("deals_free_alerts", "deals_free_checked_at",
                                                                   "deals_free_seen", "deals_free_now")
@@ -347,7 +351,7 @@ def due(settings, now=None) -> bool:
         last = float(settings.get(CHECKED_KEY) or 0)
     except (TypeError, ValueError):
         last = 0
-    return (now if now is not None else time.time()) - last >= WATCH_HOURS * 3600
+    return (now if now is not None else time.time()) - last >= WISH_HOURS * 3600
 
 
 def batches(items):
@@ -367,9 +371,10 @@ def drop_message(item, game: GameDeals):
         return None
     hit_target = target is not None and best.price <= target and (told is None or told > target)
     big = told is not None and (told - best.price) >= max(0.5, told * 0.05)
-    if not (hit_target or big or (told is None and target is None and best.savings >= 50)):
+    on_sale = told is None and target is None and best.savings > 0     # wasn't sold when followed, now is, on sale
+    if not (hit_target or big or on_sale):
         return None
-    was = f" (was {price_text(told)})" if told is not None else ""
+    was = f" (was {price_text(told)})" if told is not None else (f" ({best.savings}% off)" if best.savings else "")
     why = " That's at or under your target." if hit_target else ""
     low = " Lowest price CheapShark has seen." if game.lowest_ever is not None and best.price <= game.lowest_ever else ""
     return f"{price_text(best.price)} at {best.store}{was}.{why}{low}"
@@ -424,7 +429,8 @@ def free_due(settings, now=None) -> bool:
 def free_update(settings, deals, now=None):
     """(new settings, [Deal]) after a free-games check: the list shown on Overview's Today strip, and the giveaways that
     are new since the last check. Only games their store lists at $0 count. The seen list keeps the newest 300 ids."""
-    free = [d for d in deals if d.price == 0]
+    hidden = hidden_ids(settings)
+    free = [d for d in deals if d.price == 0 and d.game_id not in hidden]   # "Not interested" games are never announced
     seen = [str(x) for x in (settings.get(FREE_SEEN_KEY) or []) if isinstance(x, (str, int))]
     known = set(seen)
     fresh = [d for d in free if d.game_id not in known]
@@ -445,6 +451,56 @@ def free_message(fresh):
                 f"On {d.store} for a limited time. Claim it in the store; Game Grave doesn't claim anything for you.")
     names = ", ".join(d.title for d in fresh[:3]) + (f" and {len(fresh) - 3} more" if len(fresh) > 3 else "")
     return (f"{len(fresh)} games are free to keep right now", names + ". Open Deals to claim them in their stores.")
+
+
+# ------------------------------------------------------------------ follow and "Not interested" from a storefront card
+def follow_item(items, deal: Deal, now=None):
+    """Follow a storefront card's game (the same wishlist as "Add to wishlist"). Today's price is the mark, so the next real
+    drop from here is news."""
+    if on_wishlist(items, deal.game_id):
+        return items
+    if len(items) >= MAX_WISHLIST:
+        raise ValueError(f"The wishlist holds {MAX_WISHLIST} games. Remove one first.")
+    return items + [{"game_id": deal.game_id, "title": deal.title, "steam_app_id": deal.steam_app_id, "thumb": deal.thumb,
+                     "target": None, "best": deal.price, "store": deal.store, "url": deal.url, "notified": deal.price,
+                     "added": int(now if now is not None else time.time())}]
+
+
+def hidden(settings) -> list:
+    raw = settings.get(HIDDEN_KEY) if isinstance(settings, dict) else None
+    out, seen = [], set()
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict) and item.get("game_id") and str(item["game_id"]) not in seen:
+            seen.add(str(item["game_id"]))
+            out.append({"game_id": str(item["game_id"]), "title": str(item.get("title") or "Unknown game")[:200]})
+    return out[-MAX_HIDDEN:]
+
+
+def hidden_ids(settings) -> set:
+    return {i["game_id"] for i in hidden(settings)}
+
+
+def hide(settings, game_id, title):
+    out = dict(settings)
+    out[HIDDEN_KEY] = ([i for i in hidden(settings) if i["game_id"] != str(game_id)] +
+                       [{"game_id": str(game_id), "title": str(title)[:200]}])[-MAX_HIDDEN:]
+    return out
+
+
+def unhide(settings, game_ids):
+    drop = {str(g) for g in game_ids}
+    out = dict(settings)
+    out[HIDDEN_KEY] = [i for i in hidden(settings) if i["game_id"] not in drop]
+    return out
+
+
+def visible(deals, settings):
+    gone = hidden_ids(settings)
+    return [d for d in deals if d.game_id not in gone]
+
+
+def sound_on(settings) -> bool:
+    return bool(settings.get(SOUND_KEY, True)) if isinstance(settings, dict) else True
 
 
 def remember_drops(settings, news, now=None, keep=20):

@@ -1673,3 +1673,23 @@ click it"). Deals only (`deals_page.install`, `startup`, `prefetch`, `refresh_fr
   every 6 hours". `GAME_GRAVE_DEALS_STARTUP=0` turns the startup pass off (set in CI); `tools/deals_smoke.py` calls it
   directly (not while a game runs, once per start, storefront, picture and description ready before the tab opens, hourly
   refresh).
+
+Deals: follow alerts, Not interested, bigger showcases (owner, 2026-12-12: "if you follow a game when a deal become available and
+you have the app open you should recieve some sort of notification or sound effect or both... also if you hover a mouse over
+something and click lets say 'not interested' it no longer appears on deals tab", then "free to keep right now and best deals need
+to be larger and more eye catching"). Deals only (`deals_core`, `deals_page`, `assets/sounds/deal_chime.wav`); no other tab changed.
+- Followed games (the wishlist) are checked every hour (`dc.WISH_HOURS`, the watch wakes every 15 minutes and asks nothing unless
+  due); free games stay every 6 hours. A followed game that wasn't sold anywhere when followed and now is on sale is news too.
+- Alerts play a short chime (`deals_page.play_chime`: Windows' own `winsound`, asynchronous, the bundled wav, silent on any
+  failure) with the usual notice; "Play a sound with deal alerts" (`deals_sound`, default on). Pop-ups still follow Settings'
+  Pop-up notices. Never while a game runs, since no check runs then. `GAME_GRAVE_DEALS_SOUND=0` silences it.
+- Storefront cards show "+ Follow" / "✓ Following" and "Not interested" on hover, keyboard focus and right-click (Delete key hides).
+  Follow adds to the same wishlist at today's price. Not interested (`deals_hidden`, 500 kept) removes the game from every
+  storefront row and from free game alerts and Today's free list; search still finds it. An Undo bar shows for 12 seconds, and
+  "Hidden games (N): show again…" opens a list to bring any back.
+- Best deals and Free to keep are framed showcases (crimson / gold top line, 24 px title, HOT DEALS / FREE · LIMITED TIME pill,
+  game count) whose cards fill the row in even columns (`ShowcaseGrid`, 250 to 380 px, bigger price); Best deals shows its top 6
+  with "Show N more". Big games, big discounts keeps the normal cards.
+- Covered by `tests/test_deals.py` (`FollowAndHide`) and `tools/deals_smoke.py` (hover buttons, follow, chime with a drop, sound
+  switch, hide from every row, Undo, Hidden games, never announced as free, showcase fills its row at 960/1280/1600).
+
