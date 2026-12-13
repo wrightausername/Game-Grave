@@ -250,7 +250,8 @@ def follow(window, route):
 def set_collapsed(window, collapsed, remember=True):
     """Icons only (collapsed) or icons and names. Section labels and a hub's tab rows hide while collapsed."""
     window.nav_collapsed = bool(collapsed)
-    for item in list(getattr(window, "nav_entries", {}).values()) + [window.nav_collapse_button]:
+    for item in (list(getattr(window, "nav_entries", {}).values()) + [window.nav_collapse_button]
+                 + list(getattr(window, "nav_extra_items", []))):      # the Update entry (app_update)
         item.set_collapsed(window.nav_collapsed)
     button = window.nav_collapse_button
     button.symbol = "sidebar_open" if collapsed else "sidebar"

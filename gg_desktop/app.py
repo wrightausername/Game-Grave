@@ -175,6 +175,8 @@ class CrimsonWindow(ReadyRoomMethods, PhotoIntegration, ScreenMethods, QMainWind
             autopilot_ui.install(self)
             from gg_desktop import deals_page    # wishlist watch: every 6 hours at most, never while a game runs
             deals_page.install(self)
+            from gg_desktop import app_update    # the sidebar Update button: checks at start and every 3 hours
+            app_update.install(self)
         if self.settings.get("check_updates_on_launch") is True and not reference_preview:
             def ask():
                 from gg_desktop import settings_page

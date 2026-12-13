@@ -70,6 +70,13 @@ def find_token() -> str:
         value = os.environ.get(name, "").strip()
         if value:
             return value
+    if os.name == "nt":                     # the key saved by Game Grave's Update button, encrypted for this Windows account
+        try:
+            value = _dpapi((state_dir() / "token.dpapi").read_bytes(), protect=False).decode("utf-8").strip()
+            if value:
+                return value
+        except (OSError, UnicodeDecodeError, ValueError):
+            pass
     for path in (program_folder() / "updater_token.txt", state_dir() / "token.txt"):
         try:
             value = path.read_text(encoding="utf-8").strip()
@@ -80,10 +87,51 @@ def find_token() -> str:
     return ""
 
 
-def save_token(value: str) -> None:
+def _dpapi(data: bytes, protect: bool) -> bytes:
+    """Windows' own per-account encryption (DPAPI): only this Windows account on this PC can read the key back."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    source = Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char)))
+    out = Blob()
+    function = ctypes.windll.crypt32.CryptProtectData if protect else ctypes.windll.crypt32.CryptUnprotectData
+    if not function(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(out)):
+        raise OSError("Windows would not protect the key")
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
+def save_token(value: str) -> str:
+    """Keep the key. On Windows it is encrypted for this account (token.dpapi) and any older plain token.txt is removed;
+    elsewhere it is a plain file. Returns 'windows' or 'file'."""
     folder = state_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "token.txt").write_text(value.strip(), encoding="utf-8")
+    value = value.strip()
+    if os.name == "nt":
+        try:
+            (folder / "token.dpapi").write_bytes(_dpapi(value.encode("utf-8"), protect=True))
+            try:
+                (folder / "token.txt").unlink()
+            except OSError:
+                pass
+            return "windows"
+        except OSError:
+            pass
+    (folder / "token.txt").write_text(value, encoding="utf-8")
+    return "file"
+
+
+def forget_token() -> None:
+    for name in ("token.dpapi", "token.txt"):
+        try:
+            (state_dir() / name).unlink()
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------- network

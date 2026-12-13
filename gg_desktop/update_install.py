@@ -49,7 +49,9 @@ def start(window):
     window.job(find, found, error_title="Update not downloaded")
 
 
-def download(window, release):
+def download(window, release, then=None, source="Settings", progress=None):
+    """Download and check the build. `then` runs after it is verified (the sidebar's one-click update installs straight
+    away); without it the usual "Update ready" notice offers Install now."""
     from core import config_dir, log_event
     up = _updater()
     folder = Path(config_dir()) / "updates"
@@ -70,14 +72,19 @@ def download(window, release):
 
     def moved(percent, words):          # the job's progress signal carries (percent, sentence)
         window.status.setText(words)
+        if progress is not None:
+            progress(percent, words)
 
     def done(result):
         window._update_busy = False
         path, digest = result
         log_event("update_download", f"Downloaded and verified Game Grave {release['tag']}", path=path,
-                  size_bytes=release["setup"]["size"], result="Verified SHA-256 " + digest, source="Settings")
+                  size_bytes=release["setup"]["size"], result="Verified SHA-256 " + digest, source=source)
         window._update_ready = (path, release["tag"])
         window.status.setText(f"Game Grave {release['tag']} is downloaded and verified.")
+        if then is not None:
+            then()
+            return
         from gg_desktop import comfort
         comfort.notify(window, "Update ready", f"Game Grave {release['tag']} is downloaded and matches its published "
                        "SHA-256. Install it when you are ready.", "good", "Settings",
@@ -94,7 +101,7 @@ def download(window, release):
     window.status.setText("Downloading the update...")
 
 
-def install_now(window):
+def install_now(window, ask=True, source="Settings"):
     ready = getattr(window, "_update_ready", None)
     if not ready or not Path(ready[0]).is_file():
         window.info("No update downloaded", "Download the update first (Settings > Check for Updates).")
@@ -103,7 +110,7 @@ def install_now(window):
     if window.scanning or window.cleaning:
         window.info("Game Grave is busy", "Finish the current scan or clean-up first, then install the update.")
         return
-    if not window.confirm("Install the update?", core.install_question(tag)):
+    if ask and not window.confirm("Install the update?", core.install_question(tag)):
         return
     from core import log_event
     up = _updater()
@@ -122,9 +129,10 @@ def install_now(window):
         window.error("Installer not started", str(exc))
         return
     log_event("update_install", f"Started the verified installer for Game Grave {tag} ({' '.join(core.INSTALL_ARGS)})",
-              path=path, source="Settings")
+              path=path, source=source)
     from gg_desktop import comfort
     comfort.quit_app(window)
+    return True
 
 
 def _sync_settings(window):

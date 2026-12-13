@@ -1698,3 +1698,22 @@ to be larger and more eye catching"). Deals only (`deals_core`, `deals_page`, `a
   on the left side"): the side column (search results, wishlist, alert switches) is closed by default; "Wishlist (N)" beside Find
   prices opens it ("Hide wishlist (N)" closes it), and the panel has its own Hide. Remembered in `deals_side_open`. A search with
   results opens it, since the results are listed there. The game page still takes the whole width.
+
+Sidebar Update button (owner instruction, 2026-12-13: "I want an update button like my CB studio on game grave"). Reopens the
+shared sidebar for one entry; no tab changed. `gg_desktop/app_update.py` (Qt), pure rules in `update_install_core.py`.
+- "Update" sits in the sidebar's pinned group just above Collapse, with "Build <date>" under it (`build_stamp.py`, written by
+  the workflow step "Stamp the build" with `preview-run-<run id>` and the build time; from source it falls back to the
+  Updater's `installed_tag`). It collapses with the sidebar (`nav_extra_items`).
+- Click: check GitHub; up to date says so; a newer build (bigger run number, `verdict`) gets ONE confirmation naming the size,
+  the SHA-256 check, close, install and reopen, then the existing `update_install.download` (Updater code, verified) and
+  `install_now(ask=False)` (same script: installer /SILENT, record the build, reopen). This replaces the two OKs for this
+  button only; Settings' Check for Updates still asks twice. Busy scans or clean-ups wait. Logged as update_download /
+  update_install with source "Update button".
+- Quiet checks 20 s after start and every 3 hours (`CHECK_HOURS`), never while a game runs, only with a key; a newer build turns
+  the entry crimson "Update ready" with "New: <date>". No pop-ups. `GAME_GRAVE_UPDATE_CHECK=0` turns the timers off (CI).
+- Key: preview builds are private drafts on a public repo, and GitHub lists drafts only to keys that can write, so the one-time
+  key (GitHub's form opens pre-filled: "Game Grave updates", 366 days, contents=write; the owner picks Game-Grave only) needs
+  Contents: Read and write. Game Grave only reads releases with it. It is checked before it is kept, and kept encrypted for the
+  Windows account (`gg_updater.save_token`: token.dpapi via DPAPI, any plain token.txt removed), where GameGrave-Updater.exe
+  reads it too. A refused or expired key brings the setup back.
+- Covered by `tests/test_app_update.py` and `tools/app_update_smoke.py`.

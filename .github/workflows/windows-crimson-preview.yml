@@ -66,6 +66,9 @@ on:
       - 'tools/batch_rename_smoke.py'
       - 'tests/test_deals.py'
       - 'tools/deals_smoke.py'
+      - 'tools/app_update_smoke.py'
+      - 'tests/test_app_update.py'
+      - 'gg_desktop/app_update.py'
       - 'tests/test_today.py'
       - 'tools/mods_tab_lock.py'
       - 'tools/mods_page_smoke.py'
@@ -295,6 +298,9 @@ on:
       - 'tools/batch_rename_smoke.py'
       - 'tests/test_deals.py'
       - 'tools/deals_smoke.py'
+      - 'tools/app_update_smoke.py'
+      - 'tests/test_app_update.py'
+      - 'gg_desktop/app_update.py'
       - 'tests/test_today.py'
       - 'tools/mods_tab_lock.py'
       - 'tools/mods_page_smoke.py'
@@ -405,6 +411,7 @@ jobs:
       GAME_GRAVE_FIRST_SCAN_CARD: '0'
       GAME_GRAVE_SPACE_CARD: '0'
       GAME_GRAVE_DEALS_STARTUP: '0'
+      GAME_GRAVE_UPDATE_CHECK: '0'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -446,6 +453,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Batch Rename (drop, preview, conflicts, reorder, rename, undo, big batch) failed in native Qt.' }
           python tools/deals_smoke.py --output _ci_temp
           if ($LASTEXITCODE -ne 0) { throw 'Deals (search, store prices, resellers, wishlist, quiet price-drop notice, live CheapShark) failed in native Qt.' }
+          python tools/app_update_smoke.py --output _ci_temp
+          if ($LASTEXITCODE -ne 0) { throw 'Sidebar Update button (key setup, quiet check, one-OK update) failed in native Qt.' }
           python tools/shell_polish_smoke.py --output _ci_temp
           if ($LASTEXITCODE -ne 0) { throw 'Shell polish (HD logo, nav order, optional AI Assistant, scan bar with ETA) failed in native Qt.' }
           python tools/banner_art_smoke.py --output _ci_temp
@@ -769,6 +778,14 @@ jobs:
             _ci_temp/games-triple-check/pass-1/*.png
           if-no-files-found: error
           retention-days: 14
+      - name: Stamp the build (the Update button compares builds by this name)
+        shell: pwsh
+        run: |
+          $built = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $lines = @('"""Written by the Windows build. See the copy in the repository for what this is."""',
+                     "TAG = `"preview-run-$env:GITHUB_RUN_ID`"", "BUILT = `"$built`"")
+          Set-Content -Encoding utf8NoBOM -Path gg_desktop/build_stamp.py -Value $lines
+          Get-Content gg_desktop/build_stamp.py
       - name: Build standalone unsigned Qt EXE
         shell: pwsh
         run: |
@@ -973,6 +990,7 @@ jobs:
       GAME_GRAVE_FIRST_SCAN_CARD: '0'
       GAME_GRAVE_SPACE_CARD: '0'
       GAME_GRAVE_DEALS_STARTUP: '0'
+      GAME_GRAVE_UPDATE_CHECK: '0'
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: '1'
     steps:

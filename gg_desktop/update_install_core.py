@@ -57,3 +57,53 @@ def install_script(setup_path, tag, state_file, exe_path):
 
 def progress_text(done, total):
     return "Downloading the update: %.0f of %.0f MB" % (done / 1048576, max(total, 1) / 1048576)
+
+
+# ------------------------------------------------------------------ the sidebar Update button (owner, 2026-12-13: "I want an
+# update button like my CB studio on game grave")
+RUN = re.compile(r"(\d{4,})$")
+CHECK_HOURS = 3                       # quiet checks: when Game Grave opens and every 3 hours, like CB Studio
+TOKEN_URL = ("https://github.com/settings/personal-access-tokens/new?name=Game+Grave+updates"
+             "&description=Lets+Game+Grave+download+its+new+preview+builds&target_name=wrightausername"
+             "&expires_in=366&contents=write")
+
+
+def run_number(tag):
+    """preview-run-49031997227 -> 49031997227. Builds are numbered by their run, so a bigger number is newer."""
+    found = RUN.search(str(tag or ""))
+    return int(found.group(1)) if found else None
+
+
+def verdict(newest_tag, mine):
+    """'update' (newer than this one), 'current', or 'unknown' (this copy doesn't know which build it is)."""
+    new, old = run_number(newest_tag), run_number(mine)
+    if not newest_tag:
+        return "none"
+    if newest_tag == mine:
+        return "current"
+    if new is not None and old is not None:
+        return "update" if new > old else "current"
+    return "unknown"
+
+
+def when_text(iso, local=True):
+    """2026-12-12T22:45:25Z -> 'Dec 12, 5:45 PM' in this PC's time. Empty when it can't be read."""
+    import datetime
+    try:
+        moment = datetime.datetime.strptime(str(iso)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return ""
+    if local:
+        moment = moment.astimezone()
+    return moment.strftime("%b %d, %I:%M %p").replace(" 0", " ")
+
+
+def update_question(when, megabytes, known=True):
+    built = f"the build from {when}" if when else "the newest build"
+    lead = (f"Install {built} ({megabytes:.0f} MB) now?" if known else
+            f"Install {built} ({megabytes:.0f} MB)? This copy of Game Grave doesn't know which build it is, so it may "
+            "be the same one.")
+    return (lead + "\n\nGame Grave downloads it from your GitHub releases and checks it against the SHA-256 published "
+            "with it (thrown away if it doesn't match). Then Game Grave closes, the installer runs ("
+            + " ".join(INSTALL_ARGS) + "), and Game Grave opens again by itself, in about a minute. Your games, mods, "
+            "captures and Game Grave's settings and history are not touched. Windows may ask to allow the installer.")
