@@ -612,6 +612,12 @@ class CrimsonWindow(ReadyRoomMethods, PhotoIntegration, ScreenMethods, QMainWind
 
     def closeEvent(self, event):
         from gg_desktop import comfort
+        pending = getattr(self, "_app_update", None) or {}
+        if pending.get("on_close") and not getattr(self, "_quitting", False) and not (self.scanning or self.cleaning):
+            event.ignore()                       # a build waits for "When I close Game Grave": X really quits, then it
+            comfort.quit_app(self)               # installs (app_update._install_on_quit), even with the tray switch on
+            QApplication.instance().quit()       # also when another window (the assistant pop-out) is still open
+            return
         if comfort.close_to_tray(self, event):   # "Keep running when closed": hide in the tray instead
             return
         if self.scanning or self.cleaning:

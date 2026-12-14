@@ -1717,3 +1717,28 @@ shared sidebar for one entry; no tab changed. `gg_desktop/app_update.py` (Qt), p
   Windows account (`gg_updater.save_token`: token.dpapi via DPAPI, any plain token.txt removed), where GameGrave-Updater.exe
   reads it too. A refused or expired key brings the setup back.
 - Covered by `tests/test_app_update.py` and `tools/app_update_smoke.py`.
+
+Updates made easy (owner instruction, 2026-12-14: "What else can we add to make it less of a nightmare?" then "Do all
+proceed", to: no key, faster releases, What's new, roll back, install when I close, signing, no more zips).
+- No key: builds are published as normal prereleases on the public repository (job `publish`), so the Update button, the
+  Settings check and GameGrave-Updater.exe find them with no key (GitHub allows 60 unsigned checks an hour; checks are
+  every 3 hours). A saved key is still used when present, and a refused key is dropped for that check
+  (`app_update._releases`). The optional key (right-click Update > Use a GitHub key) is read-only, checked before it is
+  kept, removable. Old private drafts stay drafts. The publish job proves, with no key, that the built Updater finds,
+  downloads and verifies the new release byte for byte.
+- Faster: the workflow is four jobs. `checks` (unit tests and native smokes) and `desktop` (stamp, PyInstaller, Inno,
+  install test, signing) run side by side; `publish` needs both. `realchecks` (registry, drivers and Windows Update, local
+  AI model, PresentMon for real) runs beside them with `continue-on-error`, so Windows on the build machine (a Defender
+  update that won't install) never holds back a release. `realworld` still needs `desktop`.
+- What's new: `tools/release_notes.py` turns the commit subjects since the last published build into notes (release body
+  and `build_stamp.NOTES`). Write commit subjects for the owner: plain words about what changed. The update question lists
+  them; after an update, What's new shows once (`whats_new_seen`); a first install only records the build.
+- Update question: "Update now" (download, verify, close, install, reopen) or "When I close Game Grave" (download now,
+  the entry reads "Installs when you close"; on quit the same verified script runs without reopening:
+  `install_script(reopen=False)`, `install_now(quit=False)`). With a build waiting the window's X really quits, even with
+  "Keep running when closed". Right-click: Install now instead, Don't install when I close.
+- Go back: right-click Update > Go back to the build before: the newest published build older than this one
+  (`previous_release`), same question, same verified download and installer. Settings and data are kept.
+- Signing: steps "Sign the app and the Updater" and "Sign the installer" (azure/artifact-signing-action@v2) run only when
+  the six secrets exist (`SIGN_READY`); the checksum is taken after signing. Setup for the owner: `docs/SIGNING.md`.
+- Covered by `tests/test_app_update.py` (now in the CI test list) and `tools/app_update_smoke.py`.

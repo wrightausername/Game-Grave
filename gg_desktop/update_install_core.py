@@ -32,7 +32,7 @@ def _ps(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def install_script(setup_path, tag, state_file, exe_path):
+def install_script(setup_path, tag, state_file, exe_path, reopen=True):
     """PowerShell run after Game Grave closes. Only an installer that exits 0 is recorded as installed."""
     if not TAG.match(str(tag)):
         raise UpdateInstallError("The build name has characters Game Grave will not pass on.")
@@ -51,8 +51,7 @@ def install_script(setup_path, tag, state_file, exe_path):
         "  [IO.File]::WriteAllText($state, ($data | ConvertTo-Json))",
         "  Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue",
         "}",
-        "if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe }",
-    ])
+    ] + (["if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe }"] if reopen else []))
 
 
 def progress_text(done, total):
@@ -63,9 +62,11 @@ def progress_text(done, total):
 # update button like my CB studio on game grave")
 RUN = re.compile(r"(\d{4,})$")
 CHECK_HOURS = 3                       # quiet checks: when Game Grave opens and every 3 hours, like CB Studio
+# The key is optional now: builds are published as normal releases (2026-12-14). A key still helps if GitHub's limit of
+# 60 unsigned requests an hour is ever reached, and it can see older private draft builds.
 TOKEN_URL = ("https://github.com/settings/personal-access-tokens/new?name=Game+Grave+updates"
              "&description=Lets+Game+Grave+download+its+new+preview+builds&target_name=wrightausername"
-             "&expires_in=366&contents=write")
+             "&expires_in=366&contents=read")
 
 
 def run_number(tag):
@@ -98,12 +99,27 @@ def when_text(iso, local=True):
     return moment.strftime("%b %d, %I:%M %p").replace(" 0", " ")
 
 
-def update_question(when, megabytes, known=True):
+def update_question(when, megabytes, known=True, notes=""):
     built = f"the build from {when}" if when else "the newest build"
+    new = ("\n\nWhat's new:\n" + short_notes(notes)) if str(notes).strip() else ""
     lead = (f"Install {built} ({megabytes:.0f} MB) now?" if known else
             f"Install {built} ({megabytes:.0f} MB)? This copy of Game Grave doesn't know which build it is, so it may "
             "be the same one.")
     return (lead + "\n\nGame Grave downloads it from your GitHub releases and checks it against the SHA-256 published "
             "with it (thrown away if it doesn't match). Then Game Grave closes, the installer runs ("
             + " ".join(INSTALL_ARGS) + "), and Game Grave opens again by itself, in about a minute. Your games, mods, "
-            "captures and Game Grave's settings and history are not touched. Windows may ask to allow the installer.")
+            "captures and Game Grave's settings and history are not touched. Windows may ask to allow the installer." + new)
+
+
+def previous_release(releases, mine):
+    """The newest build older than this one, for "Go back to the build before". `releases` are pick_release results."""
+    mine_n = run_number(mine)
+    older = [r for r in releases if r and mine_n is not None and (run_number(r["tag"]) or 0) < mine_n and not r.get("draft")]
+    return max(older, key=lambda r: run_number(r["tag"]), default=None)
+
+
+def short_notes(text, lines=8):
+    """The first few bullets of a build's notes, for a dialog."""
+    rows = [l for l in str(text or "").splitlines() if l.strip()]
+    more = len(rows) - lines
+    return "\n".join(rows[:lines] + ([f"- And {more} more."] if more > 0 else []))

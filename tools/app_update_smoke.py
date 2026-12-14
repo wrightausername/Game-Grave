@@ -90,42 +90,21 @@ def main():
             assert item.isVisible() and block.build.isVisible()
             window.grab().save(str(args.output / "update-sidebar-idle.png"))
 
-            # No key: a quiet check does nothing; a click opens the one-time setup like CB Studio's.
-            assert app_update.quiet_check(window) is False, "no key, nothing to ask GitHub with"
-            opened = []
-            with patch("PySide6.QtGui.QDesktopServices.openUrl", side_effect=lambda url: opened.append(url.toString())):
-                item.click()
-                settle(100)
-                dialog = window._update_key_dialog
-                assert dialog.isVisible()
-                next(b for b in dialog.findChildren(QPushButton) if b.text() == "Open GitHub").click()
-                assert opened and "contents=write" in opened[0] and "Game+Grave+updates" in opened[0], opened
-                dialog.grab().save(str(args.output / "update-key-setup.png"))
-                box = dialog.findChild(QLineEdit)
-                turn_on = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Turn on")
-                # A key that can't see the drafts is refused with the reason, and nothing is saved.
-                with patch.object(up, "list_releases", return_value=[]):
-                    box.setText("github_pat_readonly")
-                    turn_on.click()
-                    status_line = dialog.findChildren(type(item.title))[-1]
-                    wait_for(lambda: "can't see the preview builds" in status_line.text() and turn_on.isEnabled())
-                assert up.find_token() == "", "a refused key is not kept"
-                # A good key: saved, then it answers straight away (here: up to date).
-                infos = []
-                with patch.object(up, "list_releases", return_value=[1]), \
-                     patch.object(up, "pick_release", return_value=dict(newer, tag="preview-run-50000000000")), \
-                     patch.object(window, "info", side_effect=lambda t, m: infos.append((t, m))):
-                    box.setText("github_pat_good")
-                    turn_on.click()
-                    wait_for(lambda: infos)
-                assert up.find_token() == "github_pat_good"
-                assert infos[0][0] == "You're up to date", infos
-                assert not dialog.isVisible()
+            def raw(tag, created, body="- Faster Deals\n- Update button"):
+                return {"tag_name": tag, "name": tag, "created_at": created, "draft": False, "body": body,
+                        "assets": [{"name": "GameGrave-Crimson-Preview-Setup.exe", "url": "https://api.github.com/a/1",
+                                    "size": 285 * 1048576},
+                                   {"name": "GameGrave-Crimson-Preview-Setup.sha256", "url": "https://api.github.com/a/2",
+                                    "size": 90}]}
+            listing = [raw("preview-run-60000000000", "2026-12-13T15:00:00Z"),
+                       raw("preview-run-50000000000", "2026-12-12T22:40:00Z"),
+                       raw("preview-run-40000000000", "2026-12-11T10:00:00Z")]
 
-            # A quiet check finds a newer build: the entry turns crimson, "Update ready", the new build's date under it.
-            with patch.object(up, "list_releases", return_value=[1]), patch.object(up, "pick_release", return_value=newer):
+            # No key needed: a quiet check asks GitHub without one and turns the entry to Update ready.
+            with patch.object(up, "list_releases", return_value=listing) as listed:
                 assert app_update.quiet_check(window) is True
                 wait_for(lambda: item.title.text() == "Update ready")
+                assert listed.call_args[0][0] == "", "asked with no key"
             assert block.build.text().startswith("New: "), block.build.text()
             assert item.property("active") is True and "newer build" in item.toolTip()
             window.grab().save(str(args.output / "update-sidebar-ready.png"))
@@ -146,11 +125,15 @@ def main():
             settle(100)
             assert item.title.isVisible() and block.build.isVisible()
 
-            # One click, ONE question, then download (faked) with progress on the entry, then install without asking again.
+            # Right-click menu.
+            words = [a.text() for a in app_update.menu(window).actions() if a.text()]
+            assert words[:3] == ["Check for updates now", "What's new in this build", "Go back to the build before…"], words
+
+            # One click, ONE question with What's new, "Update now": download (faked) with progress, install, no 2nd OK.
             asked, installed = [], []
 
             def fake_download(win, release, then=None, source="", progress=None):
-                assert source == "Update button" and release["tag"] == newer["tag"]
+                assert source == "Update button"
                 win._update_busy = True
                 progress(40, "Downloading")
                 assert item.title.text() == "Downloading 40%", item.title.text()
@@ -158,40 +141,119 @@ def main():
                 win._update_busy = False
                 then()
 
-            def fake_install(win, ask=True, source=""):
-                assert ask is False and source == "Update button", "the one OK already covered installing"
-                installed.append(True)
+            def fake_install(win, ask=True, source="", reopen=True, quit=True):
+                assert ask is False, "the one question already covered installing"
+                installed.append((source, reopen, quit, win._update_ready[1]))
                 return True
-            with patch.object(up, "list_releases", return_value=[1]), patch.object(up, "pick_release", return_value=newer), \
-                 patch.object(window, "confirm", side_effect=lambda t, m, **k: asked.append((t, m)) or True), \
+            with patch.object(up, "list_releases", return_value=listing), \
+                 patch.object(app_update, "choose", side_effect=lambda w, t, m: asked.append((t, m)) or "now"), \
                  patch.object(update_install, "download", side_effect=fake_download), \
                  patch.object(update_install, "install_now", side_effect=fake_install):
                 item.click()
                 wait_for(lambda: installed)
             assert len(asked) == 1 and asked[0][0] == "Update Game Grave?", asked
-            assert "285 MB" in asked[0][1] and "opens again" in asked[0][1]
+            assert "285 MB" in asked[0][1] and "What's new:\n- Faster Deals" in asked[0][1], asked[0][1]
+            assert installed == [("Update button", True, True, "preview-run-60000000000")], installed
 
-            # Saying no changes nothing; a busy scan waits.
+            # "When I close Game Grave": downloads now, the entry says so, nothing installs until Game Grave quits;
+            # quitting starts the installer without reopening.
+            installed.clear()
             app_update.state(window)["busy"] = False
-            with patch.object(window, "confirm", return_value=False), \
+            with patch.object(up, "list_releases", return_value=listing), \
+                 patch.object(app_update, "choose", return_value="close"), \
+                 patch.object(update_install, "download", side_effect=fake_download), \
+                 patch.object(update_install, "install_now", side_effect=fake_install):
+                item.click()
+                wait_for(lambda: item.title.text() == "Installs when you close")
+                assert installed == [], "nothing installs before quitting"
+                assert app_update.quiet_check(window) is False, "no checks while a build waits"
+                window.grab().save(str(args.output / "update-sidebar-on-close.png"))
+                words = [a.text() for a in app_update.menu(window).actions() if a.text()]
+                assert "Install now instead of when I close" in words and "Don't install when I close" in words
+                app_update._install_on_quit(window)
+            assert installed == [("Update button (on close)", False, False, "preview-run-60000000000")], installed
+            assert app_update.state(window)["on_close"] is None
+            app_update._install_on_quit(window)
+            assert len(installed) == 1, "only once"
+            app_update.paint(window)
+
+            # With a build waiting, the window's X really quits (even with "Keep running when closed"), so it installs.
+            from gg_desktop import comfort
+            app_update.state(window)["on_close"] = up.pick_release([listing[0]])
+            with patch.object(comfort, "quit_app") as quitting, patch.object(QApplication, "quit") as qquit:
+                window.close()
+                settle(50)
+            assert quitting.called and qquit.called, "X quits so the waiting build installs"
+            app_update.state(window)["on_close"] = None
+            window.show()
+            settle(50)
+
+            # Not now changes nothing; a busy scan waits.
+            with patch.object(app_update, "choose", return_value=None), \
                  patch.object(update_install, "download", side_effect=AssertionError("must not download")):
-                assert app_update.go(window, newer) is False
+                assert app_update.go(window, up.pick_release([listing[0]])) is False
             window.scanning = True
             with patch.object(window, "info") as told:
-                assert app_update.go(window, newer) is False and told.called
+                assert app_update.go(window, up.pick_release([listing[0]])) is False and told.called
             window.scanning = False
 
-            # Offline: says so, keeps the last answer on the entry.
+            # Go back: picks the build just before this one (Dec 11), with its own question, same safe path.
+            installed.clear()
+            asked.clear()
+            with patch.object(up, "list_releases", return_value=listing), \
+                 patch.object(app_update, "choose", side_effect=lambda w, t, m: asked.append((t, m)) or "now"), \
+                 patch.object(update_install, "download", side_effect=fake_download), \
+                 patch.object(update_install, "install_now", side_effect=fake_install):
+                app_update.go_back(window)
+                wait_for(lambda: installed)
+            assert asked[0][0] == "Go back a build?" and "Dec 11" in asked[0][1], asked
+            assert installed[0][3] == "preview-run-40000000000", installed
+
+            # What's new: a first install only records the build; after an update it shows once; the menu shows it again.
+            with patch.object(build_stamp, "NOTES", "- Faster Deals"):
+                window.settings = dict(window.settings, **{app_update.SEEN_KEY: ""})
+                assert app_update.whats_new(window) is False, "first install: the welcome tour covers it"
+                assert window.settings[app_update.SEEN_KEY] == "preview-run-50000000000"
+                window.settings = dict(window.settings, **{app_update.SEEN_KEY: "preview-run-40000000000"})
+                assert app_update.whats_new(window) is True
+                settle(100)
+                assert "Faster Deals" in window._whats_new_box.text()
+                window._whats_new_box.grab().save(str(args.output / "update-whats-new.png"))
+                window._whats_new_box.close()
+                assert app_update.whats_new(window) is False, "only once"
+                assert app_update.whats_new(window, force=True) is True
+                window._whats_new_box.close()
+
+            # Offline: says so.
             with patch.object(up, "list_releases", side_effect=up.UpdaterError("Could not reach GitHub: offline")), \
                  patch.object(window, "error") as err:
                 item.click()
                 wait_for(lambda: err.called)
             assert "Couldn't check" in err.call_args[0][0]
+
+            # The optional key: checked strictly before it is kept, and removable.
+            dialog = app_update.ask_key(window)
+            settle(100)
+            dialog.grab().save(str(args.output / "update-key-optional.png"))
+            box = dialog.findChild(QLineEdit)
+            use = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Use this key")
+            with patch.object(up, "list_releases", side_effect=up.UpdaterError("GitHub did not allow this request (401).")):
+                box.setText("github_pat_bad")
+                use.click()
+                wait_for(lambda: use.isEnabled() and "didn't accept" in dialog.findChildren(type(item.title))[-1].text())
+            assert up.find_token() == ""
+            with patch.object(up, "list_releases", return_value=listing):
+                box.setText("github_pat_good")
+                use.click()
+                wait_for(lambda: not dialog.isVisible())
+            assert up.find_token() == "github_pat_good"
+            up.forget_token()
             window.close()
-    print("PASS: Update button in the sidebar above Collapse with the build date, one-time key setup (GitHub form "
-          "filled in, a key that can't see drafts refused, key kept), quiet check turns it to Update ready, never while "
-          "a game runs, collapses with the sidebar, one OK then download with progress and install, No and busy change "
-          "nothing, offline says so.")
+    print("PASS: Update button above Collapse with the build date; no key needed; quiet check turns it to Update ready, "
+          "never while a game runs; collapses; one question with What's new, then Update now (download, install, reopen) "
+          "or When I close (installs on quit without reopening, only once); Not now and busy change nothing; Go back "
+          "picks the build before; What's new once after an update and from the menu; offline says so; optional key "
+          "checked before it is kept.")
 
 
 if __name__ == "__main__":

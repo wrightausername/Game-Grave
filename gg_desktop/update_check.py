@@ -65,8 +65,9 @@ def list_releases(token: str = "", opener=None) -> list:
         body = response.read(4 * 1024 * 1024)
     except urllib.error.HTTPError as problem:
         if problem.code in (401, 403, 404):
-            raise UpdateCheckError("GitHub would not show the preview builds (error %d). They are private drafts, "
-                                   "so the Updater's GitHub token button is needed." % problem.code)
+            raise UpdateCheckError("GitHub would not show the preview builds (error %d). If a GitHub token is "
+                                   "set it may have run out; without one GitHub allows 60 checks an hour."
+                                   % problem.code)
         raise UpdateCheckError("GitHub answered with error %d." % problem.code)
     except (urllib.error.URLError, OSError, http.client.HTTPException) as problem:
         raise UpdateCheckError("Could not reach GitHub: %s" % getattr(problem, "reason", problem))

@@ -101,13 +101,15 @@ def download(window, release, then=None, source="Settings", progress=None):
     window.status.setText("Downloading the update...")
 
 
-def install_now(window, ask=True, source="Settings"):
+def install_now(window, ask=True, source="Settings", reopen=True, quit=True):
+    """Start the verified installer in a hidden PowerShell that waits for Game Grave to close. `reopen=False, quit=False`
+    is the sidebar's "When I close Game Grave": called while Game Grave is already quitting, nothing opens again."""
     ready = getattr(window, "_update_ready", None)
     if not ready or not Path(ready[0]).is_file():
         window.info("No update downloaded", "Download the update first (Settings > Check for Updates).")
         return
     path, tag = ready
-    if window.scanning or window.cleaning:
+    if quit and (window.scanning or window.cleaning):
         window.info("Game Grave is busy", "Finish the current scan or clean-up first, then install the update.")
         return
     if ask and not window.confirm("Install the update?", core.install_question(tag)):
@@ -116,7 +118,7 @@ def install_now(window, ask=True, source="Settings"):
     up = _updater()
     exe = sys.executable if getattr(sys, "frozen", False) else ""
     state = str(up.state_dir() / "state.json")
-    script = core.install_script(path, tag, state, exe)
+    script = core.install_script(path, tag, state, exe, reopen=reopen)
     if os.name != "nt":
         window.error("Not on Windows", "The installer runs on Windows only.")
         return
@@ -130,8 +132,9 @@ def install_now(window, ask=True, source="Settings"):
         return
     log_event("update_install", f"Started the verified installer for Game Grave {tag} ({' '.join(core.INSTALL_ARGS)})",
               path=path, source=source)
-    from gg_desktop import comfort
-    comfort.quit_app(window)
+    if quit:
+        from gg_desktop import comfort
+        comfort.quit_app(window)
     return True
 
 

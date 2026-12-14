@@ -180,8 +180,9 @@ def _get(url: str, token: str, accept: str, opener=None):
     except urllib.error.HTTPError as problem:
         if problem.code in (401, 403, 404):
             raise UpdaterError(
-                "GitHub did not allow this request (%d). Preview builds are private drafts, so a GitHub token "
-                "with access to the repository is needed. Use the 'GitHub token' button." % problem.code)
+                "GitHub did not allow this request (%d). If a GitHub token is set, it may have run out: set a new one "
+                "or remove it (builds are public, no token is needed). Without a key GitHub allows 60 checks an hour."
+                % problem.code)
         raise UpdaterError("GitHub answered with error %d." % problem.code)
     except (urllib.error.URLError, OSError) as problem:
         raise UpdaterError("Could not reach GitHub: %s" % getattr(problem, "reason", problem))
@@ -227,6 +228,7 @@ def pick_release(releases: list) -> dict | None:
             "name": str(item.get("name") or item.get("tag_name") or ""),
             "created": str(item.get("created_at") or ""),
             "draft": bool(item.get("draft")),
+            "notes": str(item.get("body") or "")[:4000],
             "setup": {"url": setup.get("url"), "size": size},
             "sum": {"url": checksum.get("url"), "size": checksum.get("size")},
         }
